@@ -6,7 +6,7 @@ import sqlite3
 from datetime import datetime
 
 from ..config import load_settings
-from ..db import new_id
+from ..db import BACKFILL_KEY, new_id
 from .heads import GROUP_TO_CATEGORY, canonical_head_name
 
 AI_CATEGORIES = frozenset(GROUP_TO_CATEGORY.values())
@@ -82,7 +82,6 @@ def withdraw(conn: sqlite3.Connection, unit_ids: list[str]) -> int:
     return n
 
 
-BACKFILL_KEY = "fase16_backfill_done"
 
 
 def backfill(conn: sqlite3.Connection) -> None:
@@ -112,4 +111,4 @@ def backfill(conn: sqlite3.Connection) -> None:
         ).fetchall()
         for (uid,) in rows:
             confirm_decision(conn, uid)
-        conn.execute("insert into settings(key, value) values(?, 'true')", (BACKFILL_KEY,))
+        conn.execute("insert or ignore into settings(key, value) values(?, 'true')", (BACKFILL_KEY,))

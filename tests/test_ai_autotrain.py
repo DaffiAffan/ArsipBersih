@@ -255,3 +255,55 @@ def test_revert_refuses_when_head_changed_elsewhere(tmp_path):
     save_settings(conn, replace(load_settings(conn), ai_head="zeroshot"))  # e.g. CLI classify --head
     with pytest.raises(LookupError):
         autotrain.revert(conn, tmp_path)
+
+
+# --- final review fixes ---------------------------------------------------------------------
+
+def _add_untouched(conn, root, g, n, seed=7):
+    from arsipbersih.ai.stage import relabel_all
+
+    rng = np.random.default_rng(seed)
+    rows = []
+    for k in range(n):
+        uid = f"late-{g}-{k:03d}"
+        conn.execute("insert into units (id, primary_file_id, location) values (?, ?, 'source')", (uid, "f-" + uid))
+        conn.execute("insert into files (id, unit_id, rel_path, kind, missing) values (?, ?, ?, 'photo', 0)",
+                     ("f-" + uid, uid, f"Sumber/HP-2/{uid}.jpg"))
+        rows.append((uid, _vec(rng, g)))
+    conn.commit()
+    store.save_embeddings(conn, MODEL_NAME, rows)
+    relabel_all(conn, root, load_settings(conn), unit_ids=[u for u, _ in rows])
+
+
+def test_hold_rule_rechecked_after_waiting_for_a_scan(tmp_path):
+    conn = make(tmp_path, LABELLED)
+
+    def next_phone_scanned():  # a scan finished while adoption waited for the job lock
+        c = open_db(tmp_path)
+        _add_untouched(c, tmp_path, "keuangan", 80)
+        c.close()
+
+    out = run(conn, tmp_path, guard=_guard_that(next_phone_scanned))
+    assert out.outcome == "held" and out.would_move >= 50
+    assert load_settings(conn).ai_head == "zeroshot"
+
+
+def test_adopt_never_reclassifies_touched_units(tmp_path):
+    conn = make(tmp_path, LABELLED)
+    uid = "l-keuangan-000"  # touched (pinned); a stale category with an unapplied Buang
+    conn.execute("update units set primary_category='burem', seen=1 where id=?", (uid,))
+    conn.execute("insert into decisions (unit_id, decision, decided_at, applied) values (?, 'discard', 'x', 0)", (uid,))
+    conn.commit()
+    assert run(conn, tmp_path).outcome == "adopted"
+    assert tuple(conn.execute("select primary_category, seen from units where id=?", (uid,)).fetchone()) == ("burem", 1)
+    assert conn.execute("select decision from decisions where unit_id=?", (uid,)).fetchone()[0] == "discard"
+
+
+def test_due_does_not_load_embedding_vectors(tmp_path, monkeypatch):
+    conn = make(tmp_path, {"keuangan": 60})
+
+    def boom(*a, **k):
+        raise AssertionError("loaded the whole embedding matrix")
+
+    monkeypatch.setattr("arsipbersih.ai.train.load_embeddings", boom)
+    assert not autotrain.due(conn, Settings())

@@ -10,6 +10,7 @@ from .layout import STATE_DIR, long_path
 
 SCHEMA_VERSION = 6
 VIDEO_META_REFRESH_KEY = "video_meta_refresh"
+BACKFILL_KEY = "fase16_backfill_done"
 BUSY_TIMEOUT_MS = 30_000
 
 SCHEMA = """
@@ -299,10 +300,14 @@ def open_db(root: Path, *, check_same_thread: bool = True) -> sqlite3.Connection
         if 0 < old < 5:  # videos read before QuickTime/Keys camera fields: refill once (metadata)
             conn.execute("insert or ignore into settings(key, value) values(?, 'true')",
                          (VIDEO_META_REFRESH_KEY,))
+        if old == 0:  # a new collection has no earlier reviews to backfill
+            conn.execute("insert or ignore into settings(key, value) values(?, 'true')", (BACKFILL_KEY,))
         conn.execute(f"pragma user_version={SCHEMA_VERSION}")
         conn.commit()
-        if 0 < old < 6:  # Fase 1.6: pins + confirmations from earlier reviews, before any command
-            from .ai.feedback import backfill  # runs (classify, train-head, scan, serve)
+    # Fase 1.6: pins + confirmations from reviews made before it, before any command runs.
+    # Checked on every open (one read), so a backfill that failed (e.g. a locked DB) is retried.
+    if conn.execute("select 1 from settings where key=?", (BACKFILL_KEY,)).fetchone() is None:
+        from .ai.feedback import backfill
 
-            backfill(conn)
+        backfill(conn)
     return conn

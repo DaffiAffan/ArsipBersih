@@ -34,12 +34,20 @@ def load_embeddings(
     conn: sqlite3.Connection, model: str, unit_ids: list[str] | None = None
 ) -> tuple[list[str], np.ndarray]:
     """Return (unit_ids sorted ascending, float32 matrix of shape (n, dim))."""
-    rows = conn.execute(
-        "select unit_id, vector from ai_embeddings where model = ? order by unit_id", (model,)
-    ).fetchall()
-    if unit_ids is not None:
-        wanted = set(unit_ids)
-        rows = [r for r in rows if r["unit_id"] in wanted]
+    if unit_ids is None:
+        rows = conn.execute(
+            "select unit_id, vector from ai_embeddings where model = ? order by unit_id", (model,)
+        ).fetchall()
+    else:
+        wanted = list(dict.fromkeys(unit_ids))
+        rows = []
+        for i in range(0, len(wanted), 500):
+            part = wanted[i : i + 500]
+            rows += conn.execute(
+                f"select unit_id, vector from ai_embeddings where model = ? and unit_id in ({','.join('?' * len(part))})",
+                (model, *part),
+            ).fetchall()
+        rows.sort(key=lambda r: r["unit_id"])
     if not rows:
         return [], np.zeros((0, 0), dtype=np.float32)
     ids = [r["unit_id"] for r in rows]

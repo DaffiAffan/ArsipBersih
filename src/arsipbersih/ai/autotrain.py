@@ -89,8 +89,11 @@ def adopt(conn: sqlite3.Connection, root: Path, head: str,
     Pinned units keep their label (ai_flags_for), so only untouched units can move."""
     head = canonical_head_name(head)
     relabel_all(conn, root, load_settings(conn), head)
+    # Touched units are never reclassified on a model change (spec 4.2 step 3): not even a
+    # non-AI rule may move them here and drop their unapplied decision.
+    untouched = set(_untouched_review_ids(conn))
     rows = conn.execute("select id, primary_category from units where location in ('source','review')").fetchall()
-    before = {r[0]: r[1] for r in rows}
+    before = {r[0]: r[1] for r in rows if r[0] in untouched}
     with conn:
         settings = replace(load_settings(conn), ai_head=head)
         after = reclassify_units(conn, settings, list(before), commit=False)
@@ -182,11 +185,12 @@ def train_and_decide(
     if not better:
         rid = _record(conn, outcome="rejected", moved=0, would_move=0, **rec)
         return RunOutcome(rid, res.version, "rejected", new.correct, act.correct, res.n_holdout, 0, 0)
-    would_move, untouched = _would_move(conn, root, settings, res.version, text_emb_fn)
-    too_many = would_move >= HOLD_MOVE_MIN and would_move > HOLD_MOVE_FRACTION * untouched
     with guard():
-        # Re-read: the owner may have pressed Kembalikan or Pakai, or changed a setting, meanwhile.
+        # Re-read under the lock: the owner may have pressed Kembalikan or Pakai, changed a
+        # setting, or scanned the next phone while this waited; the hold rule sees that too.
         now = load_settings(conn)
+        would_move, untouched = _would_move(conn, root, now, res.version, text_emb_fn)
+        too_many = would_move >= HOLD_MOVE_MIN and would_move > HOLD_MOVE_FRACTION * untouched
         if too_many or now.ai_autoadopt_paused or canonical_head_name(now.ai_head) != active:
             rid = _record(conn, outcome="held", moved=0, would_move=would_move, **rec)
             return RunOutcome(rid, res.version, "held", new.correct, act.correct, res.n_holdout, 0, would_move)

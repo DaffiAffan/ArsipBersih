@@ -132,6 +132,7 @@ def test_backfill_skips_old_bulk_and_is_idempotent(review_db_ai):
     )
     store.add_feedback(conn, c, "keuangan", "konfirmasi")
     store.add_feedback(conn, c, "keuangan", "konfirmasi")
+    conn.execute("delete from settings where key='fase16_backfill_done'")  # as on an older collection
     conn.commit()
     backfill(conn)
     backfill(conn)
@@ -169,3 +170,23 @@ def test_clear_after_apply_keeps_confirmation(review_db_ai):
     conn.commit()
     clear(conn, a)
     assert effective_feedback(conn)[a] == ("keuangan", "konfirmasi")
+
+
+def test_failed_backfill_is_retried_on_next_open(tmp_path, monkeypatch):
+    from arsipbersih.ai import feedback
+    from arsipbersih.db import open_db
+
+    conn = open_db(tmp_path)
+    conn.execute("insert into units(id, location, seen) values('u1', 'review', 1)")
+    conn.execute("delete from settings where key='fase16_backfill_done'")
+    conn.execute("pragma user_version=5")
+    conn.commit(); conn.close()
+    real = feedback.backfill
+    monkeypatch.setattr(feedback, "backfill", lambda c: (_ for _ in ()).throw(RuntimeError("locked")))
+    try:
+        open_db(tmp_path).close()
+    except RuntimeError:
+        pass
+    monkeypatch.setattr(feedback, "backfill", real)
+    conn = open_db(tmp_path)
+    assert set(pinned_heads(conn)) == {"u1"}

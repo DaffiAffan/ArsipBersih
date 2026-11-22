@@ -177,9 +177,15 @@ def _split(conn: sqlite3.Connection, holdout: float, seed: int):
 
 
 def example_counts(conn: sqlite3.Connection, *, holdout: float = 0.2, seed: int = 42) -> dict[str, int]:
-    """Training examples per group (train split, no videos), as train_head counts them."""
-    ids, _, labels, train_rows, _ = _split(conn, holdout, seed)
-    return {g: sum(1 for i in train_rows if labels[ids[i]] == g) for g in GROUPS}
+    """Training examples per group (train split, no videos), as train_head counts them. Reads ids
+    only: it runs after every decision in serve and must not load the embedding matrix."""
+    embedded = {r[0] for r in conn.execute("select unit_id from ai_embeddings where model = ?", (MODEL_NAME,))}
+    videos = _video_units(conn)
+    counts = dict.fromkeys(GROUPS, 0)
+    for u, (g, _) in effective_feedback(conn).items():
+        if u in embedded and u not in videos and not is_holdout(u, holdout, seed) and g in counts:
+            counts[g] += 1
+    return counts
 
 
 def predict_groups(conn: sqlite3.Connection, root: Path, head_name: str, unit_ids: list[str] | None = None,
