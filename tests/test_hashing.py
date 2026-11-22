@@ -23,3 +23,16 @@ def test_hashing_resumes(root, make_image):
     a = make_image(root / "Sumber/HP/a.jpg"); (root / "Sumber/X").mkdir(); shutil.copy(a, root / "Sumber/X/a.jpg")
     conn = open_db(root); run_inventory(conn, root); run_hashing(conn, root, Settings())
     assert run_hashing(conn, root, Settings()) == 0
+
+
+def test_new_file_same_size_as_purged_hashed_file_is_hashed(root, make_image):
+    a = make_image(root / "Sumber/HP/a.jpg", seed=1)
+    conn = open_db(root); run_inventory(conn, root)
+    size = a.stat().st_size
+    # an earlier copy that was discarded and purged, its hash kept
+    conn.execute(
+        "insert into files(id, rel_path, size, kind, sha256, hash_status, purged)"
+        " values('old', '_sampah/x/a.jpg', ?, 'photo', ?, 'done', 1)", (size, sha256_file(a)))
+    conn.commit()
+    assert run_hashing(conn, root, Settings()) == 1
+    assert conn.execute("select sha256 from files where rel_path='Sumber/HP/a.jpg'").fetchone()[0] == sha256_file(a)

@@ -331,13 +331,15 @@ def test_ai_group_rejects_unknown_group(web, root, review_units):
     assert _feedback(root) == []
 
 
-def test_keep_in_document_category_records_confirmation(web, root, review_units):
-    doc, doc2 = review_units(2, category="dokumen-keuangan")
+def test_single_decision_in_ai_category_records_confirmation(web, root, review_units):
+    # D-043: a single Keep or Delete confirms the AI label that put the unit there
+    doc, doc2, nolabel = review_units(3, category="dokumen-keuangan")
     (blur,) = review_units(1, category="burem")
-    assert web.post("/api/review/decision", json={"unit_id": doc, "decision": "keep"}).status_code == 200
-    assert web.post("/api/review/decision", json={"unit_id": doc2, "decision": "discard"}).status_code == 200
-    assert web.post("/api/review/decision", json={"unit_id": blur, "decision": "keep"}).status_code == 200
-    assert _feedback(root) == [(doc, "keuangan", "konfirmasi")]
+    _label(root, doc, "keuangan", "struk", 0.9)
+    _label(root, doc2, "keuangan", "struk", 0.9)
+    for uid, d in ((doc, "keep"), (doc2, "discard"), (nolabel, "keep"), (blur, "keep")):
+        assert web.post("/api/review/decision", json={"unit_id": uid, "decision": d}).status_code == 200
+    assert sorted(_feedback(root)) == sorted([(doc, "keuangan", "konfirmasi"), (doc2, "keuangan", "konfirmasi")])
 
 
 def test_grid_order_ai_doubt(web, root, review_units):

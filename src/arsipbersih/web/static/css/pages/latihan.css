@@ -1,0 +1,15 @@
+/* Latihan AI (latihan.js): layout */
+.latihan-lead { max-width: 70ch; margin-bottom: var(--space-5); }
+.latihan-section { margin-bottom: var(--space-5); }
+.latihan-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-3); }
+.latihan-held { padding: var(--space-3) var(--space-4); border: 1px solid var(--color-accent); border-radius: var(--radius-card); background: var(--color-accent-tint); margin: var(--space-3) 0; }
+.latihan-bars { display: grid; gap: var(--space-2); max-width: 520px; margin: var(--space-3) 0; }
+.latihan-bar-row { display: grid; grid-template-columns: 9rem 1fr 4rem; align-items: center; gap: var(--space-3); }
+.latihan-bar { height: 6px; border-radius: var(--radius-pill); background: var(--color-surface-2); overflow: hidden; }
+.latihan-bar-fill { display: block; height: 100%; background: var(--color-text-muted); }
+.latihan-bar-fill.is-done { background: var(--color-keep); }
+.latihan-bar-num { text-align: right; font-variant-numeric: tabular-nums; }
+.latihan-thumbs { display: flex; flex-wrap: wrap; gap: 2px; margin-top: var(--space-3); }
+.latihan-thumb { width: 96px; height: 96px; object-fit: cover; background: var(--color-surface-2); display: block; }
+.latihan-thumb.is-gone { opacity: .4; }
+details.latihan-section > summary { cursor: pointer; color: var(--color-text-muted); }

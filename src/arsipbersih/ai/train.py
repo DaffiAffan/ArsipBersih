@@ -21,6 +21,7 @@ from .heads import (
     UnitFacts,
     ZeroShotHead,
     canonical_head_name,
+    get_head,
     trained_head_dir,
 )
 from .model import MODEL_NAME, text_embeddings
@@ -51,6 +52,14 @@ class TrainResult:
     baseline_metrics: dict[str, dict[str, float | None]] = field(default_factory=dict)
     n_examples: dict[str, int] = field(default_factory=dict)
     n_holdout: int = 0
+    holdout_ids: list[str] = field(default_factory=list)
+
+
+@dataclass
+class HeadScore:
+    correct: int
+    total: int
+    identitas_recall: float | None
 
 
 def is_holdout(unit_id: str, fraction: float, seed: int) -> bool:
@@ -60,17 +69,18 @@ def is_holdout(unit_id: str, fraction: float, seed: int) -> bool:
 
 
 def fit_softmax(x: np.ndarray, y: np.ndarray, k: int, *, l2: float = 1e-4, lr: float = 10.0,
-                iters: int = 600) -> tuple[np.ndarray, np.ndarray]:
+                iters: int = 600, sample_weight: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
     """Full-batch gradient descent for multinomial logistic regression with L2 on the weights."""
     n, d = x.shape
     w = np.zeros((k, d), np.float32)
     b = np.zeros(k, np.float32)
     onehot = np.eye(k, dtype=np.float32)[y]
+    sw = (np.ones(n, np.float32) if sample_weight is None else sample_weight.astype(np.float32))[:, None]
     for _ in range(iters):
         z = x @ w.T + b
         z = np.exp(z - z.max(1, keepdims=True))
         p = z / z.sum(1, keepdims=True)
-        g = (p - onehot) / n
+        g = sw * (p - onehot) / n
         w -= lr * (g.T @ x + l2 * w)
         b -= lr * g.sum(0)
     return w, b
@@ -104,23 +114,21 @@ def train_head(conn: sqlite3.Connection, root: Path, *, min_per_group: int = 30,
                config_path: Path | None = None) -> TrainResult:
     text_emb_fn = text_emb_fn or text_embeddings
     config_path = config_path or DEFAULT_PROMPTS
-    ids, mat = load_embeddings(conn, MODEL_NAME)
-    feedback = effective_feedback(conn)
-    videos = _video_units(conn)  # video embeddings are frame means: they do not train the photo head
-    rows = [(i, u) for i, u in enumerate(ids) if u in feedback and u not in videos]
-    labels = {u: feedback[u][0] for _, u in rows}
-    train_rows = [i for i, u in rows if not is_holdout(u, holdout, seed)]
-    test_rows = [i for i, u in rows if is_holdout(u, holdout, seed)]
+    ids, mat, labels, train_rows, test_rows = _split(conn, holdout, seed)
     counts = {g: sum(1 for i in train_rows if labels[ids[i]] == g) for g in GROUPS}
     trained = [g for g in GROUPS if counts[g] >= min_per_group]
     fallback = [g for g in GROUPS if g not in trained]
+    holdout_ids = [ids[i] for i in test_rows]
     if len(trained) < 2:
-        return TrainResult("", [], list(GROUPS), n_examples=counts, n_holdout=len(test_rows))
+        return TrainResult("", [], list(GROUPS), n_examples=counts, n_holdout=len(test_rows),
+                           holdout_ids=holdout_ids)
 
     keep = [i for i in train_rows if labels[ids[i]] in trained]
     x = mat[keep]
     y = np.array([trained.index(labels[ids[i]]) for i in keep])
-    w, b = fit_softmax(x, y, len(trained))
+    # Inverse-frequency weights: every trained group weighs the same in total (sum = n).
+    freq = np.bincount(y, minlength=len(trained))
+    w, b = fit_softmax(x, y, len(trained), sample_weight=len(y) / (len(trained) * freq[y]))
 
     heads = trained_head_dir(root)
     heads.mkdir(parents=True, exist_ok=True)
@@ -152,7 +160,52 @@ def train_head(conn: sqlite3.Connection, root: Path, *, min_per_group: int = 30,
         "baseline_metrics": baseline_metrics,
     }
     (heads / f"{version}.json").write_text(json.dumps(meta, ensure_ascii=False, indent=2), encoding="utf-8")
-    return TrainResult(version, trained, fallback, holdout_metrics, baseline_metrics, counts, len(test_rows))
+    return TrainResult(version, trained, fallback, holdout_metrics, baseline_metrics, counts, len(test_rows),
+                       holdout_ids)
+
+
+def _split(conn: sqlite3.Connection, holdout: float, seed: int):
+    """(ids, embeddings, {unit: group}, train row indexes, holdout row indexes); no videos."""
+    ids, mat = load_embeddings(conn, MODEL_NAME)
+    feedback = effective_feedback(conn)
+    videos = _video_units(conn)  # video embeddings are frame means: they do not train the photo head
+    rows = [(i, u) for i, u in enumerate(ids) if u in feedback and u not in videos]
+    labels = {u: feedback[u][0] for _, u in rows}
+    train_rows = [i for i, u in rows if not is_holdout(u, holdout, seed)]
+    test_rows = [i for i, u in rows if is_holdout(u, holdout, seed)]
+    return ids, mat, labels, train_rows, test_rows
+
+
+def example_counts(conn: sqlite3.Connection, *, holdout: float = 0.2, seed: int = 42) -> dict[str, int]:
+    """Training examples per group (train split, no videos), as train_head counts them. Reads ids
+    only: it runs after every decision in serve and must not load the embedding matrix."""
+    embedded = {r[0] for r in conn.execute("select unit_id from ai_embeddings where model = ?", (MODEL_NAME,))}
+    videos = _video_units(conn)
+    counts = dict.fromkeys(GROUPS, 0)
+    for u, (g, _) in effective_feedback(conn).items():
+        if u in embedded and u not in videos and not is_holdout(u, holdout, seed) and g in counts:
+            counts[g] += 1
+    return counts
+
+
+def predict_groups(conn: sqlite3.Connection, root: Path, head_name: str, unit_ids: list[str] | None = None,
+                   *, text_emb_fn: Callable[[list[str]], np.ndarray] | None = None) -> dict[str, str]:
+    """{unit: group} from a head on stored embeddings with neutral facts; nothing is saved."""
+    ids, mat = load_embeddings(conn, MODEL_NAME, unit_ids)
+    if not ids:
+        return {}
+    head = get_head(head_name, root, text_emb_fn=text_emb_fn)
+    return {u: p[0] for u, p in zip(ids, head.predict(mat, [NEUTRAL] * len(ids)))}
+
+
+def evaluate_head(conn: sqlite3.Connection, root: Path, head_name: str, unit_ids: list[str],
+                  *, text_emb_fn: Callable[[list[str]], np.ndarray] | None = None) -> HeadScore:
+    """Correct guesses of a head on these units against the owner's feedback."""
+    truth = {u: g for u, (g, _) in effective_feedback(conn).items() if u in set(unit_ids)}
+    preds = predict_groups(conn, root, head_name, list(truth), text_emb_fn=text_emb_fn)
+    pairs = [(preds[u], truth[u]) for u in truth if u in preds]
+    ident = [p == t for p, t in pairs if t == "identitas"]
+    return HeadScore(sum(p == t for p, t in pairs), len(pairs), sum(ident) / len(ident) if ident else None)
 
 
 def latest_trained_version(root: Path) -> str | None:

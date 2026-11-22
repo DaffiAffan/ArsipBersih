@@ -14,6 +14,7 @@ import typer
 
 from .calibrate import suggest_blur_threshold
 from .config import load_settings, save_settings
+from .backup import backup_db
 from .db import open_db
 from .events import EventSummary, add_override, run_events
 from .layout import REVIEW_DIR, SOURCE_DIR, STATE_DIR
@@ -317,6 +318,7 @@ def tidy(
 ) -> None:
     """Move everything from Sumber/ into Arsip/ and _review/."""
     with _root_locked(root):
+        backup_db(root)
         _tidy(root, yes)
 
 
@@ -366,6 +368,7 @@ def undo(
         typer.echo("Error: give exactly one of --batch ID or --all.", err=True)
         raise typer.Exit(2)
     with _root_locked(root):
+        backup_db(root)
         _undo(root, batch, all_)
 
 
@@ -386,6 +389,12 @@ def _undo(root: Path, batch: Optional[str], all_: bool) -> None:
         except NotUndoable as e:
             typer.echo(f"Cannot undo: {e}")
             raise typer.Exit(1)
+        try:  # restored units: their copies leave Pernah dibuang
+            from .rediscard import refresh
+
+            refresh(conn, load_settings(conn))
+        except Exception as e:  # noqa: BLE001 - never hide a finished undo; the next scan catches up
+            result.errors.append(f"could not refresh Pernah dibuang: {type(e).__name__}: {e}")
     finally:
         conn.close()
     typer.echo(f"Restored units: {result.moved_units}; failed units: {result.failed_units}")

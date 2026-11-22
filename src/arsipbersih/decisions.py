@@ -17,9 +17,11 @@ from typing import Literal
 
 from arsipbersih.classify import GRID_CATEGORIES, GROUP_CATEGORIES
 from arsipbersih.dating.xmp import write_dates_after_move
+from arsipbersih.hashing import sha256_file
 from arsipbersih.db import new_id
 from arsipbersih.layout import TRASH_DIR, long_path
 from arsipbersih.mover import (
+    XMP_TRASH_DIR,
     BatchResult,
     _abs,
     execute,
@@ -66,10 +68,12 @@ _UPSERT_DECISION = (
 
 
 def record(conn: sqlite3.Connection, unit_id: str, decision: Literal["keep", "discard"]) -> None:
+    from arsipbersih.ai.feedback import confirm_decision, pin_units
+
     with conn:
         conn.execute(_UPSERT_DECISION, (unit_id, decision, _now()))
-    if decision == "keep":
-        _confirm_document(conn, unit_id)
+        pin_units(conn, [unit_id])
+        confirm_decision(conn, unit_id)
 
 
 def correct_group(conn: sqlite3.Connection, settings, unit_id: str, grp: str) -> str | None:
@@ -80,34 +84,19 @@ def correct_group(conn: sqlite3.Connection, settings, unit_id: str, grp: str) ->
     unapplied Delete is cleared (e.g. a bulk Delete, which dokumen-identitas forbids).
     An unapplied Keep stays. No file moves. Returns the new primary category.
     """
+    from arsipbersih.ai.feedback import pin_units
     from arsipbersih.ai.store import add_feedback
     from arsipbersih.classify import reclassify_units, reset_review_state
 
     with conn:
         row = conn.execute("select primary_category from units where id=?", (unit_id,)).fetchone()
         old = row[0] if row else None
+        pin_units(conn, [unit_id])
         add_feedback(conn, unit_id, grp, "koreksi", commit=False)
         new = reclassify_units(conn, settings, [unit_id], commit=False).get(unit_id, old)
         if new != old:
             reset_review_state(conn, unit_id)
     return new
-
-
-def _confirm_document(conn: sqlite3.Connection, unit_id: str) -> None:
-    """A Keep in a document category confirms the AI group (training data for train-head).
-
-    Always recorded; an owner correction still wins (see ai.store.effective_feedback).
-    """
-    from arsipbersih.ai.heads import GROUP_TO_CATEGORY
-    from arsipbersih.ai.store import add_feedback
-
-    row = conn.execute("select primary_category from units where id=?", (unit_id,)).fetchone()
-    cat = row[0] if row else None
-    if not cat or not cat.startswith("dokumen-"):
-        return
-    grp = next((g for g, c in GROUP_TO_CATEGORY.items() if c == cat), None)
-    if grp:
-        add_feedback(conn, unit_id, grp, "konfirmasi")
 
 
 # Identity guesses must be checked one by one: never part of a bulk Delete (spec 7.7).
@@ -123,6 +112,8 @@ def record_bulk_discard(conn: sqlite3.Connection, unit_ids: list[str]) -> list[s
     grid = sorted(GRID_CATEGORIES - NO_BULK_DISCARD)
     cats = ",".join("?" * len(grid))
     now = _now()
+    from arsipbersih.ai.feedback import pin_units
+
     recorded: list[str] = []
     with conn:
         for i in range(0, len(ids), _CHUNK):
@@ -139,6 +130,7 @@ def record_bulk_discard(conn: sqlite3.Connection, unit_ids: list[str]) -> list[s
                 )
             ]
             conn.executemany(_UPSERT_DECISION, [(uid, "discard", now) for uid in todo])
+            pin_units(conn, todo)
             recorded.extend(todo)
     return recorded
 
@@ -146,6 +138,8 @@ def record_bulk_discard(conn: sqlite3.Connection, unit_ids: list[str]) -> list[s
 def clear_unapplied(conn: sqlite3.Connection, unit_ids: list[str]) -> int:
     """Remove the unapplied decisions of exactly these units, in one transaction.
     Applied decisions are history and stay. Returns the number removed."""
+    from arsipbersih.ai.feedback import withdraw
+
     ids = list(dict.fromkeys(unit_ids))
     n = 0
     with conn:
@@ -155,17 +149,24 @@ def clear_unapplied(conn: sqlite3.Connection, unit_ids: list[str]) -> int:
             n += conn.execute(
                 f"delete from decisions where applied=0 and unit_id in ({marks})", part
             ).rowcount
+        withdraw(conn, ids)
     return n
 
 
 def clear(conn: sqlite3.Connection, unit_id: str) -> None:
+    from arsipbersih.ai.feedback import withdraw
+
     with conn:
+        withdraw(conn, [unit_id])  # before the row goes: an applied decision keeps its confirmation
         conn.execute("delete from decisions where unit_id=?", (unit_id,))
 
 
 def mark_seen(conn: sqlite3.Connection, unit_ids: list[str]) -> None:
+    from arsipbersih.ai.feedback import pin_units
+
     with conn:
         conn.executemany("update units set seen=1 where id=?", [(u,) for u in unit_ids])
+        pin_units(conn, unit_ids)
 
 
 def accept_suggestions(conn: sqlite3.Connection, group_ids: list[str]) -> list[str]:
@@ -286,6 +287,13 @@ def apply_category(
         _settle(conn, keep, discard)
     except Exception as e:  # noqa: BLE001 - the files already moved; never lose the result
         result.errors.append(f"could not record applied decisions: {type(e).__name__}: {e}")
+    try:
+        from arsipbersih.config import load_settings
+        from arsipbersih.rediscard import refresh
+
+        refresh(conn, load_settings(conn))  # copies of what was just discarded/kept (Fase 1.6)
+    except Exception as e:  # noqa: BLE001 - never lose the result; the next scan catches up
+        result.errors.append(f"could not refresh Pernah dibuang: {type(e).__name__}: {e}")
     write_dates_after_move(
         conn, root, [um.unit_id for um in moves if um.to_location == "archive"], result.errors
     )
@@ -313,11 +321,22 @@ def _settle(conn: sqlite3.Connection, keep: list[str], discard: list[str]) -> No
 # --- purge -------------------------------------------------------------------------------
 
 
+# Our date sidecars detached by undo (mover.XMP_TRASH_DIR): purged with the trash too (D1).
+_XMP_TRASH_FILES = (
+    "select f.id, f.unit_id, f.rel_path, f.size, 0 from files f"
+    " where f.unit_id is null and f.purged=0 and f.missing=0"
+    f" and substr(f.rel_path,1,{len(XMP_TRASH_DIR) + 1})='{XMP_TRASH_DIR}/'"
+    " and f.id in (select file_id from xmp_writes)"
+)
+
+
 def trash_totals(conn: sqlite3.Connection) -> tuple[int, int]:
     row = conn.execute(
-        "select count(*), coalesce(sum(f.size), 0) from files f join units u on u.id=f.unit_id"
+        "select count(*), coalesce(sum(size), 0) from ("
+        " select f.size from files f join units u on u.id=f.unit_id"
         " where u.location='trash' and f.purged=0 and f.missing=0"
         f" and substr(f.rel_path,1,{_TRASH_PREFIX_LEN})='{_TRASH_PREFIX}'"
+        f" union all select size from ({_XMP_TRASH_FILES}))"
     ).fetchone()
     return int(row[0]), int(row[1])
 
@@ -337,6 +356,20 @@ def _delete(path: Path) -> None:
             raise  # not a read-only problem
         os.chmod(p, mode | stat.S_IWRITE)
         os.unlink(p)
+
+
+def _hash_before_purge(conn, file_id: str, target: Path, rel: str, errors: list[str] | None) -> None:
+    """Keep the primary file's hash so a later copy shows up in Pernah dibuang (Fase 1.6).
+    A file that cannot be read is still deleted: the owner asked for it."""
+    try:
+        digest = sha256_file(target)
+    except OSError as e:
+        log.warning("could not hash %s before purge: %s", rel, e)
+        if errors is not None:
+            errors.append(f"{rel}: not hashed before purge ({type(e).__name__})")
+        return
+    with conn:
+        conn.execute("update files set sha256=?, hash_status='done' where id=?", (digest, file_id))
 
 
 def purge_trash(
@@ -364,10 +397,11 @@ def purge_trash(
         raise PurgeMismatch(f"trash holds {totals}, expected {(expected_files, expected_bytes)}")
     root = Path(os.path.abspath(root))
     rows = conn.execute(
-        "select f.id, f.unit_id, f.rel_path, f.size from files f join units u on u.id=f.unit_id"
+        "select f.id, f.unit_id, f.rel_path, f.size, f.sha256 is null and u.primary_file_id = f.id"
+        " from files f join units u on u.id=f.unit_id"
         " where u.location='trash' and f.purged=0 and f.missing=0"
         f" and substr(f.rel_path,1,{_TRASH_PREFIX_LEN})='{_TRASH_PREFIX}' order by f.rowid"
-    ).fetchall()
+    ).fetchall() + conn.execute(_XMP_TRASH_FILES).fetchall()
     if not rows:
         return 0
     if not os.path.isdir(long_path(root / TRASH_DIR)):
@@ -379,7 +413,7 @@ def purge_trash(
             (batch_id, _now()),
         )
     deleted = 0
-    for file_id, unit_id, rel, size in rows:
+    for file_id, unit_id, rel, size, needs_hash in rows:
         try:
             if not rel.startswith(TRASH_DIR + "/"):
                 raise ValueError(f"not in {TRASH_DIR}: {rel!r}")
@@ -391,6 +425,8 @@ def purge_trash(
                         raise _SizeChanged(
                             f"size on disk {on_disk} differs from recorded {size}, not deleted"
                         )
+                if needs_hash:
+                    _hash_before_purge(conn, file_id, target, rel, errors)
                 _delete(target)
             except FileNotFoundError:
                 # Already gone (crash after unlink, or emptied by hand): settle the row, but

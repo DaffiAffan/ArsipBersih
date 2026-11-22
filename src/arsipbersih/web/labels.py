@@ -4,6 +4,7 @@ from __future__ import annotations
 
 CATEGORY_LABELS = {
     "rusak": "Rusak (corrupt)",
+    "pernah-dibuang": "Pernah dibuang",
     "duplikat-persis": "Duplikat identik",
     "duplikat-versi": "Duplikat beda versi",
     "mirip-beruntun": "Burst / mirip",
@@ -23,7 +24,7 @@ CATEGORY_LABELS = {
 }
 
 CATEGORY_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
-    ("duplikat", "Duplikat", ("duplikat-persis", "duplikat-versi", "mirip-beruntun")),
+    ("duplikat", "Duplikat", ("pernah-dibuang", "duplikat-persis", "duplikat-versi", "mirip-beruntun")),
     ("dokumen", "Dokumen", ("dokumen-identitas", "dokumen-keuangan", "dokumen-kertas")),
     ("kiriman", "Kiriman & layar", ("kiriman-chat", "screenshot", "download-meme")),
     (
@@ -53,6 +54,10 @@ _GROUP_TAIL = "Saran kami: simpan satu, buang sisanya."
 
 CATEGORY_HELP = {
     "rusak": f"File yang tidak bisa dibuka atau rusak. {_GRID_TAIL}",
+    "pernah-dibuang": (
+        "Foto atau video yang sama persis dengan yang sudah pernah kamu buang, misalnya dari HP"
+        f" yang di-scan belakangan. Boleh dibuang sekaligus dengan Shift+D. {_GRID_TAIL}"
+    ),
     "duplikat-persis": f"Foto atau video yang isinya sama persis. {_GROUP_TAIL}",
     "duplikat-versi": f"Foto yang sama dalam versi berbeda, misalnya ukuran atau kompresi lain. {_GROUP_TAIL}",
     "mirip-beruntun": f"Jepretan beruntun yang hampir sama (burst). {_GROUP_TAIL}",

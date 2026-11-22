@@ -286,6 +286,25 @@ def test_run_classify_drops_seen_and_pending_discard_when_category_changes(conn_
     assert decisions.preview_apply(conn, "kiriman-chat").discard == 1
 
 
+def test_run_classify_keeps_pinned_unit_category_after_head_change(conn_with):
+    from arsipbersih import decisions
+
+    rows = [dict(name=f"IMG_{i}.jpg", path="_review/dokumen-keuangan/HP", loc="review", make="samsung",
+                 sharp=80, luma=120, std=50) for i in range(2)]
+    conn = conn_with(rows)
+    u, v = [r[0] for r in conn.execute(
+        "select u.id from units u join files f on f.id = u.primary_file_id order by f.rel_path")]
+    for uid in (u, v):
+        _put_label(conn, uid, "keuangan", 0.9)
+        _put_label(conn, uid, "lainnya", 0.9, sub=None, head="trained-v1")
+    run_classify(conn, Settings())
+    decisions.mark_seen(conn, [u])  # the owner opened u while zeroshot was active
+    run_classify(conn, Settings(ai_head="trained-v1"))
+    cat = dict(conn.execute("select id, primary_category from units").fetchall())
+    assert cat[u] == "dokumen-keuangan" and _state(conn, u) == (1, None)
+    assert cat[v] is None
+
+
 def test_reclassify_units_drops_seen_and_pending_discard_when_category_changes(conn_with):
     from arsipbersih import decisions
     from arsipbersih.classify import reclassify_units

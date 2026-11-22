@@ -200,3 +200,48 @@ def test_ai_report_defaults_to_active_head(tmp_path, prompts):
     text = train.ai_report(conn, tmp_path)
     assert text.splitlines()[0] == f"Laporan AI (head: {res.version})"
     assert f"data uji {res.version}" in text
+
+
+# --- Fase 1.6 -------------------------------------------------------------------------------
+
+def test_class_weights_balance_groups(tmp_path, prompts, monkeypatch):
+    conn, _ = make_collection(tmp_path, {"keuangan": 60, "lainnya": 180})
+    got = {}
+    orig = train.fit_softmax
+
+    def spy(x, y, k, **kw):
+        got["y"], got["w"] = y, kw.get("sample_weight")
+        return orig(x, y, k, **kw)
+
+    monkeypatch.setattr(train, "fit_softmax", spy)
+    run_train(conn, tmp_path, prompts)
+    y, w = got["y"], got["w"]
+    assert w is not None and np.isclose(w.sum(), len(y))
+    # every group carries the same total weight
+    totals = [w[y == c].sum() for c in np.unique(y)]
+    assert np.allclose(totals, totals[0])
+
+
+def test_holdout_ids_and_evaluate_head(tmp_path, prompts):
+    conn, truth = make_collection(tmp_path, COUNTS)
+    res = run_train(conn, tmp_path, prompts, min_per_group=20)
+    assert res.holdout_ids and all(train.is_holdout(u, 0.2, 42) for u in res.holdout_ids)
+    s = train.evaluate_head(conn, tmp_path, res.version, res.holdout_ids, text_emb_fn=fake_text)
+    assert s.total == len(res.holdout_ids) and s.correct >= 0.9 * s.total
+    assert s.identitas_recall is None  # no identitas examples in COUNTS
+
+
+def test_example_counts_matches_train_split(tmp_path, prompts):
+    conn, _ = make_collection(tmp_path, COUNTS)
+    res = run_train(conn, tmp_path, prompts, min_per_group=20)
+    assert train.example_counts(conn) == res.n_examples
+
+
+def test_predict_groups_saves_nothing(tmp_path, prompts):
+    conn, truth = make_collection(tmp_path, COUNTS)
+    res = run_train(conn, tmp_path, prompts, min_per_group=20)
+    before = conn.execute("select count(*) from ai_labels").fetchone()[0]
+    preds = train.predict_groups(conn, tmp_path, res.version, text_emb_fn=fake_text)
+    assert conn.execute("select count(*) from ai_labels").fetchone()[0] == before
+    assert set(preds) == set(truth)
+    assert np.mean([preds[u] == g for u, g in truth.items()]) >= 0.9

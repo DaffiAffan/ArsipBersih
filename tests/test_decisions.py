@@ -203,3 +203,32 @@ def test_accept_returns_recorded_ids(group_db):
     conn, root, gid, keeper, other = group_db("mirip-beruntun")
     record(conn, other, "keep")
     assert accept_suggestions(conn, [gid]) == [keeper]
+
+
+def test_purge_hashes_primary_before_delete(review_db):
+    import hashlib
+
+    conn, root, (a, b, c) = review_db("burem")
+    record(conn, a, "discard"); apply_category(conn, root, "burem")
+    files, size = trash_totals(conn)
+    assert purge_trash(conn, root, files, size) == 1
+    sha, purged = conn.execute(
+        "select f.sha256, f.purged from files f join units u on u.primary_file_id=f.id where u.id=?", (a,)
+    ).fetchone()
+    assert sha == hashlib.sha256(b"x" * 10).hexdigest() and purged == 1
+
+
+def test_purge_also_empties_xmp_trash_and_counts_it(root):
+    conn = open_db(root)
+    rel = "_sampah/_xmp-arsipbersih/Arsip/2024/2024-01/IMG_1.jpg.xmp"
+    (root / rel).parent.mkdir(parents=True)
+    (root / rel).write_bytes(b"y" * 7)
+    fid = new_id()
+    conn.execute("insert into files(id, unit_id, rel_path, size, kind, ext) values(?, null, ?, 7, 'sidecar', 'xmp')",
+                 (fid, rel))
+    conn.execute("insert into xmp_writes(id, file_id, xmp_rel_path) values(?, ?, ?)", (new_id(), fid, rel))
+    conn.commit()
+    assert trash_totals(conn) == (1, 7)
+    assert purge_trash(conn, root, 1, 7) == 1
+    assert not (root / rel).exists()
+    assert conn.execute("select purged from files where id=?", (fid,)).fetchone()[0] == 1

@@ -20,7 +20,7 @@ from .pathrules import (
 )
 
 CATEGORY_PRIORITY: tuple[str, ...] = (
-    "rusak", "duplikat-persis", "duplikat-versi", "mirip-beruntun",
+    "rusak", "pernah-dibuang", "duplikat-persis", "duplikat-versi", "mirip-beruntun",
     "dokumen-identitas", "dokumen-keuangan", "dokumen-kertas", "screenshot",
     "download-meme", "kiriman-chat", "pendamping-gopro", "sampah-hp",
     "rekaman-tidak-sengaja", "video-pendek-gelap", "kepencet", "burem", "gelap-terang",
@@ -225,13 +225,25 @@ def ai_flags_for(conn: sqlite3.Connection, head_name: str) -> dict[str, tuple[st
     """{unit_id: (category, prob, reason)} from stored AI labels of ``head_name``.
 
     An owner correction (newest) replaces the head's label entirely; a confirmation changes
-    nothing. Groups without a category (lainnya) yield no flag.
+    nothing. Groups without a category (lainnya) yield no flag. A unit the owner touched keeps
+    the label of the head pinned then (when that head labelled it), so a new head never moves it.
     """
+    from .ai.feedback import pinned_heads
     from .ai.heads import GROUP_TO_CATEGORY, canonical_head_name
     from .ai.store import effective_feedback, latest_labels
 
+    active = canonical_head_name(head_name)
+    labels = latest_labels(conn, active)
+    by_head: dict[str, dict] = {}
+    for unit_id, head in pinned_heads(conn).items():
+        if head == active:
+            continue
+        if head not in by_head:
+            by_head[head] = latest_labels(conn, head)
+        if unit_id in by_head[head]:
+            labels[unit_id] = by_head[head][unit_id]
     out: dict[str, tuple[str, float, str]] = {}
-    for unit_id, (grp, sub, prob) in latest_labels(conn, canonical_head_name(head_name)).items():
+    for unit_id, (grp, sub, prob) in labels.items():
         cat = GROUP_TO_CATEGORY.get(grp)
         if cat:
             tail = f" · {sub}" if sub else ""
@@ -255,6 +267,9 @@ class _Facts:
         self.extras = _extras(conn, unit_ids)
         self.broken = _broken_units(conn, unit_ids)
         self.group_flags = _group_flags(conn, unit_ids)
+        from .rediscard import rediscarded_units
+
+        self.rediscard = rediscarded_units(conn)
         ai = ai_flags_for(conn, settings.ai_head)
         if unit_ids is not None:
             wanted = set(unit_ids)
@@ -264,6 +279,8 @@ class _Facts:
 
 def _unit_flags(u: UnitView, facts: _Facts) -> list[Flag]:
     flags = list(facts.group_flags.get(u.unit_id, []))
+    if u.location != "archive" and u.unit_id in facts.rediscard:
+        flags.append(("pernah-dibuang", None, f"pernah dibuang · asal: {facts.rediscard[u.unit_id]}"))
     if u.location != "archive":
         flags += _classify_unit(u, facts.extras[u.unit_id], facts.settings, facts.broken.get(u.unit_id))
     if u.location != "archive" and u.unit_id in facts.ai_flags:
