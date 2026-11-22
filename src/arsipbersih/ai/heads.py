@@ -203,6 +203,12 @@ class TrainedHead:
             factors = self._zs._factors(facts[i])
             for j, g in enumerate(self.groups):
                 final[g] = min(1.0, float(z[i, j]) * scale * factors.get(g, 1.0))
+            # The fallback share only decides who wins. A trained winner keeps its own
+            # probability for the thresholds; otherwise, with two or more untrained groups,
+            # it could never reach group_min (backlog A2).
+            win = max(final, key=final.get)
+            if win in self.groups:
+                final[win] = min(1.0, float(z[i, self.groups.index(win)]) * factors.get(win, 1.0))
             results.append(decide(final, subs, thr))
         return results
 

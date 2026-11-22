@@ -53,6 +53,9 @@ def make(root, labelled: dict[str, int], untouched: dict[str, int] | None = None
     from arsipbersih.ai.stage import relabel_all
 
     relabel_all(conn, root, Settings())  # zeroshot labels for the active head
+    from arsipbersih.classify import run_classify
+
+    run_classify(conn, Settings())  # categories as the last scan left them
     return conn
 
 
@@ -160,3 +163,95 @@ def test_not_better_is_rejected(tmp_path, monkeypatch, new, active):
                         HeadScore(*(active if head == "zeroshot" else new)))
     assert run(conn, tmp_path).outcome == "rejected"
     assert load_settings(conn).ai_head == "zeroshot"
+
+
+# --- review fixes -----------------------------------------------------------------------------
+
+def _guard_that(action):
+    @contextmanager
+    def guard():
+        action()
+        yield
+    return guard
+
+
+def test_revert_during_training_is_not_undone(tmp_path):
+    conn = make(tmp_path, LABELLED)
+
+    def owner_pauses():  # e.g. "Kembalikan" finished while the model was training
+        c = open_db(tmp_path)
+        save_settings(c, replace(load_settings(c), ai_autoadopt_paused=True, blur_threshold=7.0))
+        c.close()
+
+    out = run(conn, tmp_path, guard=_guard_that(owner_pauses))
+    s = load_settings(conn)
+    assert out.outcome == "held" and s.ai_head == "zeroshot" and s.ai_autoadopt_paused
+
+
+def test_head_changed_during_training_is_not_overwritten(tmp_path):
+    conn = make(tmp_path, LABELLED)
+
+    def owner_switches():
+        c = open_db(tmp_path)
+        save_settings(c, replace(load_settings(c), ai_head="trained-v99"))
+        c.close()
+
+    out = run(conn, tmp_path, guard=_guard_that(owner_switches))
+    assert out.outcome == "held" and load_settings(conn).ai_head == "trained-v99"
+
+
+def test_adoption_keeps_other_settings_changed_meanwhile(tmp_path):
+    conn = make(tmp_path, LABELLED)
+
+    def owner_tunes():
+        c = open_db(tmp_path)
+        save_settings(c, replace(load_settings(c), blur_threshold=7.0))
+        c.close()
+
+    out = run(conn, tmp_path, guard=_guard_that(owner_tunes))
+    s = load_settings(conn)
+    assert out.outcome == "adopted" and s.blur_threshold == 7.0
+
+
+def test_failed_reclassify_leaves_head_unchanged(tmp_path, monkeypatch):
+    conn = make(tmp_path, LABELLED)
+
+    def boom(*a, **k):
+        raise RuntimeError("disk")
+
+    monkeypatch.setattr(autotrain, "reclassify_units", boom)
+    with pytest.raises(RuntimeError):
+        run(conn, tmp_path)
+    assert load_settings(conn).ai_head == "zeroshot"
+
+
+def test_training_error_is_recorded_and_not_retried_at_once(tmp_path, monkeypatch):
+    conn = make(tmp_path, LABELLED)
+
+    def boom(*a, **k):
+        raise ValueError("head file missing")
+
+    monkeypatch.setattr(autotrain, "train_head", boom)
+    out = run(conn, tmp_path)
+    assert out.outcome == "skipped" and not autotrain.due(conn, Settings())
+
+
+def test_adopts_with_two_untrained_groups(tmp_path):
+    # the owner's real situation: no identitas and no grafis examples yet (backlog A2)
+    conn = make(tmp_path, {"keuangan": 60, "kertas": 60, "layar": 60, "lainnya": 60})
+    assert run(conn, tmp_path).outcome == "adopted"
+
+
+def test_would_move_matches_moved(tmp_path):
+    conn = make(tmp_path, LABELLED, untouched={"keuangan": 80, "lainnya": 20})
+    out = run(conn, tmp_path)
+    assert out.outcome == "held"
+    assert autotrain.adopt_run(conn, tmp_path, out.run_id) == out.would_move
+
+
+def test_revert_refuses_when_head_changed_elsewhere(tmp_path):
+    conn = make(tmp_path, LABELLED)
+    assert run(conn, tmp_path).outcome == "adopted"
+    save_settings(conn, replace(load_settings(conn), ai_head="zeroshot"))  # e.g. CLI classify --head
+    with pytest.raises(LookupError):
+        autotrain.revert(conn, tmp_path)

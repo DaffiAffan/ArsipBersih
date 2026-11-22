@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from collections.abc import Callable
 from contextlib import AbstractContextManager, nullcontext
@@ -12,20 +13,24 @@ from pathlib import Path
 
 import numpy as np
 
-from ..classify import reclassify_units
+from ..classify import CATEGORY_PRIORITY, reclassify_units
 from ..config import Settings, load_settings, save_settings
 from ..db import new_id
+from ..grouping import load_unit_views
 from .feedback import touched_units
-from .heads import GROUP_TO_CATEGORY, canonical_head_name
+from .heads import GROUP_TO_CATEGORY, canonical_head_name, get_head
 from .model import MODEL_NAME
-from .stage import relabel_all
+from .stage import relabel_all, unit_facts
 from .store import effective_feedback, latest_labels, load_embeddings
-from .train import _video_units, evaluate_head, example_counts, predict_groups, train_head
+from .train import _video_units, evaluate_head, example_counts, train_head
+
+log = logging.getLogger(__name__)
 
 MIN_PER_GROUP = 30
 MIN_HOLDOUT = 20
 HOLD_MOVE_FRACTION = 0.05
 HOLD_MOVE_MIN = 50
+_CHUNK = 2000
 
 
 @dataclass
@@ -44,11 +49,14 @@ def _now() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
 
+def _embedded_ids(conn: sqlite3.Connection) -> set[str]:
+    return {r[0] for r in conn.execute("select unit_id from ai_embeddings where model = ?", (MODEL_NAME,))}
+
+
 def effective_examples(conn: sqlite3.Connection) -> int:
     """Units with an embedding and effective feedback, videos excluded (what training can use)."""
-    ids, _ = load_embeddings(conn, MODEL_NAME)
-    fb, videos = effective_feedback(conn), _video_units(conn)
-    return sum(1 for u in ids if u in fb and u not in videos)
+    embedded, fb, videos = _embedded_ids(conn), effective_feedback(conn), _video_units(conn)
+    return sum(1 for u in fb if u in embedded and u not in videos)
 
 
 def _last_mark(conn: sqlite3.Connection) -> int:
@@ -68,21 +76,35 @@ def _untouched_review_ids(conn: sqlite3.Connection) -> list[str]:
             if r[0] not in touched]
 
 
-def adopt(conn: sqlite3.Connection, root: Path, settings: Settings, head: str) -> int:
-    """Make ``head`` active: relabel from stored embeddings, then reclassify source/review units.
-    Pinned units keep their label (ai_flags_for), so only untouched ones can move."""
-    relabel_all(conn, root, settings, head)
-    settings = replace(settings, ai_head=canonical_head_name(head))
-    save_settings(conn, settings)
-    ids = [r[0] for r in conn.execute("select id from units where location in ('source','review')")]
-    before = dict(conn.execute("select id, primary_category from units where location in ('source','review')"))
-    after = reclassify_units(conn, settings, ids)
-    return sum(1 for u, cat in after.items() if before.get(u) != cat)
+def _set(conn: sqlite3.Connection, key: str, value) -> None:
+    conn.execute("insert into settings(key, value) values(?, ?)"
+                 " on conflict(key) do update set value = excluded.value", (key, json.dumps(value)))
 
 
-def _record(conn, *, version, previous, counts, n_holdout, new, act, outcome, moved, would_move, mark) -> str:
-    run_id = new_id()
+def adopt(conn: sqlite3.Connection, root: Path, head: str,
+          then: Callable[[sqlite3.Connection, int], None] | None = None) -> int:
+    """Make ``head`` active. Labels are relabelled first (stored per head: harmless if we stop
+    there); then reclassifying source/review units, switching ai_head and ``then`` (the run row)
+    share ONE transaction. Only ai_head is written, so settings changed meanwhile stay.
+    Pinned units keep their label (ai_flags_for), so only untouched units can move."""
+    head = canonical_head_name(head)
+    relabel_all(conn, root, load_settings(conn), head)
+    rows = conn.execute("select id, primary_category from units where location in ('source','review')").fetchall()
+    before = {r[0]: r[1] for r in rows}
     with conn:
+        settings = replace(load_settings(conn), ai_head=head)
+        after = reclassify_units(conn, settings, list(before), commit=False)
+        moved = sum(1 for u, cat in after.items() if before.get(u) != cat)
+        _set(conn, "ai_head", head)
+        if then is not None:
+            then(conn, moved)
+    return moved
+
+
+def _record(conn, *, version, previous, counts, n_holdout, new, act, outcome, moved, would_move, mark,
+            commit: bool = True) -> str:
+    run_id = new_id()
+    with (conn if commit else nullcontext()):
         conn.execute(
             "insert into ai_training_runs (id, created_at, version, previous_head, n_examples, n_holdout,"
             " correct_new, correct_active, identitas_recall_new, identitas_recall_active, outcome, moved,"
@@ -93,6 +115,35 @@ def _record(conn, *, version, previous, counts, n_holdout, new, act, outcome, mo
              outcome, moved, would_move, mark),
         )
     return run_id
+
+
+def _would_move(conn: sqlite3.Connection, root: Path, settings: Settings, head_name: str,
+                text_emb_fn=None) -> tuple[int, int]:
+    """(units that would move into an AI category, untouched units with an embedding), with the
+    unit facts relabel_all uses and the category priority run_classify applies."""
+    embedded = _embedded_ids(conn)
+    ids = [u for u in _untouched_review_ids(conn) if u in embedded]
+    views = {v.unit_id: v for v in load_unit_views(conn, ids)} if ids else {}
+    ids = [u for u in ids if u in views]
+    if not ids:
+        return 0, 0
+    current = dict(conn.execute("select id, primary_category from units where location in ('source','review')"))
+    old = latest_labels(conn, canonical_head_name(settings.ai_head))
+    rank = {c: i for i, c in enumerate(CATEGORY_PRIORITY)}
+    head = get_head(head_name, root, text_emb_fn=text_emb_fn)
+    count = 0
+    for start in range(0, len(ids), _CHUNK):
+        got, mat = load_embeddings(conn, MODEL_NAME, ids[start:start + _CHUNK])
+        for u, (g, _, _) in zip(got, head.predict(mat, [unit_facts(views[u]) for u in got])):
+            new_cat = GROUP_TO_CATEGORY.get(g)
+            cur = current.get(u)
+            if views[u].kind == "video" or new_cat is None or cur == new_cat:
+                continue
+            old_cat = GROUP_TO_CATEGORY.get(old.get(u, ("lainnya",))[0])
+            # it moves when nothing ranks above it, or what ranks above is the old AI flag
+            if cur is None or cur == old_cat or rank.get(new_cat, 99) < rank.get(cur, 99):
+                count += 1
+    return count, len(ids)
 
 
 def train_and_decide(
@@ -106,40 +157,47 @@ def train_and_decide(
 ) -> RunOutcome:
     active = canonical_head_name(settings.ai_head)
     mark = effective_examples(conn)
-    res = train_head(conn, root, min_per_group=MIN_PER_GROUP, text_emb_fn=text_emb_fn, config_path=config_path)
-    common = dict(previous=active, counts=res.n_examples, n_holdout=res.n_holdout, mark=mark)
-    if not res.version:
-        rid = _record(conn, version=None, new=None, act=None, outcome="skipped", moved=0, would_move=0, **common)
-        return RunOutcome(rid, None, "skipped", None, None, res.n_holdout, 0, 0)
-    new = evaluate_head(conn, root, res.version, res.holdout_ids, text_emb_fn=text_emb_fn)
-    act = evaluate_head(conn, root, active, res.holdout_ids, text_emb_fn=text_emb_fn)
+    try:
+        res = train_head(conn, root, min_per_group=MIN_PER_GROUP, text_emb_fn=text_emb_fn,
+                         config_path=config_path)
+        common = dict(previous=active, counts=res.n_examples, n_holdout=res.n_holdout, mark=mark)
+        if not res.version:
+            rid = _record(conn, version=None, new=None, act=None, outcome="skipped", moved=0,
+                          would_move=0, **common)
+            return RunOutcome(rid, None, "skipped", None, None, res.n_holdout, 0, 0)
+        new = evaluate_head(conn, root, res.version, res.holdout_ids, text_emb_fn=text_emb_fn)
+        act = evaluate_head(conn, root, active, res.holdout_ids, text_emb_fn=text_emb_fn)
+    except Exception:  # noqa: BLE001 - recorded with its mark: the next try waits for new examples
+        log.exception("background training failed")
+        rid = _record(conn, version=None, previous=active, counts={}, n_holdout=0, new=None, act=None,
+                      outcome="skipped", moved=0, would_move=0, mark=mark)
+        return RunOutcome(rid, None, "skipped", None, None, 0, 0, 0)
     better = (
         res.n_holdout >= MIN_HOLDOUT
         and new.correct > act.correct
         and (new.identitas_recall is None or act.identitas_recall is None
              or new.identitas_recall >= act.identitas_recall)
     )
-    would_move, moved = 0, 0
+    rec = dict(version=res.version, new=new, act=act, **common)
     if not better:
-        outcome = "rejected"
-    else:
-        untouched = _untouched_review_ids(conn)
-        old = latest_labels(conn, active)
-        preds = predict_groups(conn, root, res.version, untouched, text_emb_fn=text_emb_fn)
-        for u, g in preds.items():
-            cat = GROUP_TO_CATEGORY.get(g)
-            if cat is not None and cat != GROUP_TO_CATEGORY.get(old.get(u, ("lainnya",))[0]):
-                would_move += 1
-        too_many = would_move >= HOLD_MOVE_MIN and would_move > HOLD_MOVE_FRACTION * len(untouched)
-        if settings.ai_autoadopt_paused or too_many:
-            outcome = "held"
-        else:
-            with guard():
-                moved = adopt(conn, root, settings, res.version)
-            outcome = "adopted"
-    rid = _record(conn, version=res.version, new=new, act=act, outcome=outcome, moved=moved,
-                  would_move=would_move, **common)
-    return RunOutcome(rid, res.version, outcome, new.correct, act.correct, res.n_holdout, moved, would_move)
+        rid = _record(conn, outcome="rejected", moved=0, would_move=0, **rec)
+        return RunOutcome(rid, res.version, "rejected", new.correct, act.correct, res.n_holdout, 0, 0)
+    would_move, untouched = _would_move(conn, root, settings, res.version, text_emb_fn)
+    too_many = would_move >= HOLD_MOVE_MIN and would_move > HOLD_MOVE_FRACTION * untouched
+    with guard():
+        # Re-read: the owner may have pressed Kembalikan or Pakai, or changed a setting, meanwhile.
+        now = load_settings(conn)
+        if too_many or now.ai_autoadopt_paused or canonical_head_name(now.ai_head) != active:
+            rid = _record(conn, outcome="held", moved=0, would_move=would_move, **rec)
+            return RunOutcome(rid, res.version, "held", new.correct, act.correct, res.n_holdout, 0, would_move)
+        box: dict = {}
+
+        def then(c: sqlite3.Connection, moved: int) -> None:
+            box["rid"] = _record(c, outcome="adopted", moved=moved, would_move=would_move, commit=False, **rec)
+
+        moved = adopt(conn, root, res.version, then)
+    return RunOutcome(box["rid"], res.version, "adopted", new.correct, act.correct, res.n_holdout, moved,
+                      would_move)
 
 
 def adopt_run(conn: sqlite3.Connection, root: Path, run_id: str) -> int:
@@ -147,28 +205,30 @@ def adopt_run(conn: sqlite3.Connection, root: Path, run_id: str) -> int:
     row = conn.execute("select version, outcome from ai_training_runs where id=?", (run_id,)).fetchone()
     if row is None or row[1] != "held":
         raise LookupError(run_id)
-    settings = load_settings(conn)
-    previous = canonical_head_name(settings.ai_head)  # what "Kembalikan" goes back to
-    moved = adopt(conn, root, settings, row[0])
-    with conn:
-        conn.execute("update ai_training_runs set outcome='adopted', moved=?, previous_head=? where id=?",
-                     (moved, previous, run_id))
-    return moved
+    previous = canonical_head_name(load_settings(conn).ai_head)  # what "Kembalikan" goes back to
+
+    def then(c: sqlite3.Connection, moved: int) -> None:
+        c.execute("update ai_training_runs set outcome='adopted', moved=?, previous_head=? where id=?",
+                  (moved, previous, run_id))
+
+    return adopt(conn, root, row[0], then)
 
 
 def revert(conn: sqlite3.Connection, root: Path) -> int:
-    """Back to the head before the latest adopted model; pause automatic adoption."""
+    """Back to the head before the latest adopted model, and pause automatic adoption. Refused
+    when the active head is no longer that model (changed elsewhere, e.g. classify --head)."""
     row = conn.execute(
-        "select id, previous_head from ai_training_runs where outcome='adopted' order by rowid desc limit 1"
+        "select id, version, previous_head from ai_training_runs where outcome='adopted'"
+        " order by rowid desc limit 1"
     ).fetchone()
-    if row is None:
-        raise LookupError("no adopted model")
-    settings = load_settings(conn)
-    moved = adopt(conn, root, settings, row[1])
-    save_settings(conn, replace(load_settings(conn), ai_autoadopt_paused=True))
-    with conn:
-        conn.execute("update ai_training_runs set outcome='reverted', moved=? where id=?", (moved, row[0]))
-    return moved
+    if row is None or canonical_head_name(load_settings(conn).ai_head) != row[1]:
+        raise LookupError("no adopted model to go back from")
+
+    def then(c: sqlite3.Connection, moved: int) -> None:
+        _set(c, "ai_autoadopt_paused", True)
+        c.execute("update ai_training_runs set outcome='reverted', moved=? where id=?", (moved, row[0]))
+
+    return adopt(conn, root, row[2], then)
 
 
 def resume(conn: sqlite3.Connection) -> None:
