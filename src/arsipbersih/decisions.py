@@ -17,6 +17,7 @@ from typing import Literal
 
 from arsipbersih.classify import GRID_CATEGORIES, GROUP_CATEGORIES
 from arsipbersih.dating.xmp import write_dates_after_move
+from arsipbersih.hashing import sha256_file
 from arsipbersih.db import new_id
 from arsipbersih.layout import TRASH_DIR, long_path
 from arsipbersih.mover import (
@@ -338,6 +339,20 @@ def _delete(path: Path) -> None:
         os.unlink(p)
 
 
+def _hash_before_purge(conn, file_id: str, target: Path, rel: str, errors: list[str] | None) -> None:
+    """Keep the primary file's hash so a later copy shows up in Pernah dibuang (Fase 1.6).
+    A file that cannot be read is still deleted: the owner asked for it."""
+    try:
+        digest = sha256_file(target)
+    except OSError as e:
+        log.warning("could not hash %s before purge: %s", rel, e)
+        if errors is not None:
+            errors.append(f"{rel}: not hashed before purge ({type(e).__name__})")
+        return
+    with conn:
+        conn.execute("update files set sha256=?, hash_status='done' where id=?", (digest, file_id))
+
+
 def purge_trash(
     conn: sqlite3.Connection,
     root: Path,
@@ -363,7 +378,8 @@ def purge_trash(
         raise PurgeMismatch(f"trash holds {totals}, expected {(expected_files, expected_bytes)}")
     root = Path(os.path.abspath(root))
     rows = conn.execute(
-        "select f.id, f.unit_id, f.rel_path, f.size from files f join units u on u.id=f.unit_id"
+        "select f.id, f.unit_id, f.rel_path, f.size, f.sha256 is null and u.primary_file_id = f.id"
+        " from files f join units u on u.id=f.unit_id"
         " where u.location='trash' and f.purged=0 and f.missing=0"
         f" and substr(f.rel_path,1,{_TRASH_PREFIX_LEN})='{_TRASH_PREFIX}' order by f.rowid"
     ).fetchall()
@@ -378,7 +394,7 @@ def purge_trash(
             (batch_id, _now()),
         )
     deleted = 0
-    for file_id, unit_id, rel, size in rows:
+    for file_id, unit_id, rel, size, needs_hash in rows:
         try:
             if not rel.startswith(TRASH_DIR + "/"):
                 raise ValueError(f"not in {TRASH_DIR}: {rel!r}")
@@ -390,6 +406,8 @@ def purge_trash(
                         raise _SizeChanged(
                             f"size on disk {on_disk} differs from recorded {size}, not deleted"
                         )
+                if needs_hash:
+                    _hash_before_purge(conn, file_id, target, rel, errors)
                 _delete(target)
             except FileNotFoundError:
                 # Already gone (crash after unlink, or emptied by hand): settle the row, but

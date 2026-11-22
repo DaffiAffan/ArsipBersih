@@ -39,7 +39,9 @@ def _pending(conn: sqlite3.Connection) -> list[tuple[str, str]]:
     rows = conn.execute(
         f"select id, rel_path from files where missing=0 and purged=0 and kind in {_MEDIA}"
         " and hash_status is null and size in ("
-        f"  select size from files where missing=0 and purged=0 and kind in {_MEDIA}"
+        # purged files that kept their hash still count: a later copy must be recognised
+        f"  select size from files where kind in {_MEDIA} and"
+        "   ((missing=0 and purged=0) or (purged=1 and sha256 is not null))"
         "  group by size having count(*) > 1)"
         " order by id"
     ).fetchall()

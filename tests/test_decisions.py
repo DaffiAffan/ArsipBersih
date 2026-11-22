@@ -203,3 +203,16 @@ def test_accept_returns_recorded_ids(group_db):
     conn, root, gid, keeper, other = group_db("mirip-beruntun")
     record(conn, other, "keep")
     assert accept_suggestions(conn, [gid]) == [keeper]
+
+
+def test_purge_hashes_primary_before_delete(review_db):
+    import hashlib
+
+    conn, root, (a, b, c) = review_db("burem")
+    record(conn, a, "discard"); apply_category(conn, root, "burem")
+    files, size = trash_totals(conn)
+    assert purge_trash(conn, root, files, size) == 1
+    sha, purged = conn.execute(
+        "select f.sha256, f.purged from files f join units u on u.primary_file_id=f.id where u.id=?", (a,)
+    ).fetchone()
+    assert sha == hashlib.sha256(b"x" * 10).hexdigest() and purged == 1
