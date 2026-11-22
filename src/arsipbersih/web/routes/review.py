@@ -158,7 +158,7 @@ def unit(unit_id: str, conn: sqlite3.Connection = Depends(get_conn)):
 
 
 @router.post("/decision")
-def decision(body: DecisionBody, conn: sqlite3.Connection = Depends(get_conn)):
+def decision(body: DecisionBody, request: Request, conn: sqlite3.Connection = Depends(get_conn)):
     if body.decision not in ("keep", "discard", None):
         raise UserError("Keputusan tidak valid", 400)
     if conn.execute("select 1 from units where id=?", (body.unit_id,)).fetchone() is None:
@@ -167,6 +167,7 @@ def decision(body: DecisionBody, conn: sqlite3.Connection = Depends(get_conn)):
         decisions.clear(conn, body.unit_id)
     else:
         decisions.record(conn, body.unit_id, body.decision)
+        request.app.state.autotrain.poke()  # a single decision may be a new training example
     return {"ok": True}
 
 
@@ -191,6 +192,7 @@ def ai_group(body: AiGroupBody, request: Request, conn: sqlite3.Connection = Dep
             decisions.correct_group(conn, settings, body.unit_id, body.grp)
     except JobBusy as exc:
         raise UserError(explain(exc), 409) from exc
+    request.app.state.autotrain.poke()
     row = conn.execute("select primary_category from units where id=?", (body.unit_id,)).fetchone()
     return {
         "primary_category": row[0],

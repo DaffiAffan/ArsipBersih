@@ -16,6 +16,7 @@ from fastapi.templating import Jinja2Templates
 from ..backup import backup_db
 from ..db import open_db
 from ..lock import RootLock
+from .autotrain import AutoTrainer
 from .jobs import RECONCILE_LABEL, JobRunner, reconcile_job
 from .messages import UserError, explain
 from .routes import home as home_routes
@@ -60,6 +61,10 @@ ROUTERS.append(_history_routes.pages)
 from .routes import dates as _dates_routes  # noqa: E402
 
 ROUTERS.append(_dates_routes.router)
+
+from .routes import latihan as _latihan_routes  # noqa: E402
+
+ROUTERS.append(_latihan_routes.router)
 
 
 class NoCacheStaticFiles(StaticFiles):
@@ -123,6 +128,7 @@ def create_app(
     app.state.root = Path(root)
     app.state.templates = Jinja2Templates(directory=str(WEB_DIR / "templates"))
     app.state.jobs = JobRunner()
+    app.state.autotrain = AutoTrainer(lambda: app.state.root, app.state.jobs)
     open_db(app.state.root).close()  # create/upgrade the schema once, before concurrent requests
     app.state.start_jobs = start_jobs
     app.state.root_lock = root_lock
@@ -155,4 +161,5 @@ def create_app(
     if start_jobs:
         backup_db(app.state.root)
         app.state.jobs.start("reconcile", RECONCILE_LABEL, reconcile_job(app.state.root))
+        app.state.autotrain.poke()  # examples may already be due (e.g. after the Fase 1.6 backfill)
     return app
