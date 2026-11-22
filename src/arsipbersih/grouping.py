@@ -450,8 +450,12 @@ def _group_signatures(conn: sqlite3.Connection) -> dict[str, set[tuple]]:
 def run_grouping(
     conn: sqlite3.Connection, settings: Settings, root: Path | None = None
 ) -> GroupingResult:
-    """Rebuild all groups. With `root`, pHash-close photos also pass a pixel-detail check."""
-    views = load_unit_views(conn)
+    """Rebuild all groups. With `root`, pHash-close photos also pass a pixel-detail check.
+    Copies of discarded media (Pernah dibuang) join no group: they have their own category."""
+    from .rediscard import rediscarded_units
+
+    again = rediscarded_units(conn)
+    views = [u for u in load_unit_views(conn) if u.unit_id not in again]
     planned: list[tuple[str, list[UnitView], str]] = []  # (kind, members, keeper id)
 
     exact = _exact_groups(views)

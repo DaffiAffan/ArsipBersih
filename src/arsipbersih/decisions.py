@@ -287,6 +287,13 @@ def apply_category(
         _settle(conn, keep, discard)
     except Exception as e:  # noqa: BLE001 - the files already moved; never lose the result
         result.errors.append(f"could not record applied decisions: {type(e).__name__}: {e}")
+    try:
+        from arsipbersih.config import load_settings
+        from arsipbersih.rediscard import refresh
+
+        refresh(conn, load_settings(conn))  # copies of what was just discarded/kept (Fase 1.6)
+    except Exception as e:  # noqa: BLE001 - never lose the result; the next scan catches up
+        result.errors.append(f"could not refresh Pernah dibuang: {type(e).__name__}: {e}")
     write_dates_after_move(
         conn, root, [um.unit_id for um in moves if um.to_location == "archive"], result.errors
     )

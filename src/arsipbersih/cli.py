@@ -383,6 +383,9 @@ def _undo(root: Path, batch: Optional[str], all_: bool) -> None:
             raise typer.Exit(1)
         try:
             result = undo_all(conn, root) if all_ else undo_batch(conn, root, batch)
+            from .rediscard import refresh
+
+            refresh(conn, load_settings(conn))
         except UnknownBatch:
             typer.echo(f"Unknown batch: {batch}")
             raise typer.Exit(1)

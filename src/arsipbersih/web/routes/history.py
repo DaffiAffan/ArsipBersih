@@ -10,7 +10,9 @@ from fastapi import APIRouter, Depends, Request
 from pydantic import BaseModel, Field, StrictInt
 
 from ... import decisions, repair
+from ...config import load_settings
 from ...db import open_db
+from ...rediscard import refresh as refresh_rediscard
 from ...mover import reconcile_or_refuse, undo_all, undo_batch
 from .. import queries
 from ..deps import get_conn, get_root, render, start_job
@@ -66,6 +68,7 @@ def _undo_job(root: Path, batch_id: str | None):
             journal_errors: list[str] = []
             reconcile_or_refuse(conn, root, journal_errors)
             result = undo_batch(conn, root, batch_id) if batch_id else undo_all(conn, root)
+            refresh_rediscard(conn, load_settings(conn))  # restored units: copies leave Pernah dibuang
             out = batch_result_dict(result)
             out["errors"] = [f"journal: {e}" for e in journal_errors] + out["errors"]
             return out

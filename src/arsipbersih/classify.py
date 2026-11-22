@@ -20,7 +20,7 @@ from .pathrules import (
 )
 
 CATEGORY_PRIORITY: tuple[str, ...] = (
-    "rusak", "duplikat-persis", "duplikat-versi", "mirip-beruntun",
+    "rusak", "pernah-dibuang", "duplikat-persis", "duplikat-versi", "mirip-beruntun",
     "dokumen-identitas", "dokumen-keuangan", "dokumen-kertas", "screenshot",
     "download-meme", "kiriman-chat", "pendamping-gopro", "sampah-hp",
     "rekaman-tidak-sengaja", "video-pendek-gelap", "kepencet", "burem", "gelap-terang",
@@ -267,6 +267,9 @@ class _Facts:
         self.extras = _extras(conn, unit_ids)
         self.broken = _broken_units(conn, unit_ids)
         self.group_flags = _group_flags(conn, unit_ids)
+        from .rediscard import rediscarded_units
+
+        self.rediscard = rediscarded_units(conn)
         ai = ai_flags_for(conn, settings.ai_head)
         if unit_ids is not None:
             wanted = set(unit_ids)
@@ -276,6 +279,8 @@ class _Facts:
 
 def _unit_flags(u: UnitView, facts: _Facts) -> list[Flag]:
     flags = list(facts.group_flags.get(u.unit_id, []))
+    if u.location != "archive" and u.unit_id in facts.rediscard:
+        flags.append(("pernah-dibuang", None, f"pernah dibuang · asal: {facts.rediscard[u.unit_id]}"))
     if u.location != "archive":
         flags += _classify_unit(u, facts.extras[u.unit_id], facts.settings, facts.broken.get(u.unit_id))
     if u.location != "archive" and u.unit_id in facts.ai_flags:
