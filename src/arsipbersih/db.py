@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .layout import STATE_DIR, long_path
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 VIDEO_META_REFRESH_KEY = "video_meta_refresh"
 BUSY_TIMEOUT_MS = 30_000
 
@@ -171,6 +171,31 @@ create table if not exists ai_feedback (
     created_at text
 );
 create index if not exists idx_ai_feedback_unit on ai_feedback(unit_id);
+
+-- Units the owner touched (seen, decided, corrected) keep the AI label of the head that was
+-- active then, so a later head never moves them (Fase 1.6, D-045).
+create table if not exists ai_pins (
+    unit_id text primary key references units(id),
+    head text not null,
+    created_at text
+);
+
+create table if not exists ai_training_runs (
+    id text primary key,
+    created_at text not null,
+    version text,
+    previous_head text not null,
+    n_examples text not null,
+    n_holdout integer not null,
+    correct_new integer,
+    correct_active integer,
+    identitas_recall_new real,
+    identitas_recall_active real,
+    outcome text not null check (outcome in ('adopted','rejected','skipped','held','reverted')),
+    moved integer not null default 0,
+    would_move integer not null default 0,
+    feedback_mark integer not null
+);
 
 create table if not exists date_overrides (
     id text primary key,

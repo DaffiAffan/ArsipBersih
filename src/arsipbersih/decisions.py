@@ -66,8 +66,11 @@ _UPSERT_DECISION = (
 
 
 def record(conn: sqlite3.Connection, unit_id: str, decision: Literal["keep", "discard"]) -> None:
+    from arsipbersih.ai.feedback import pin_units
+
     with conn:
         conn.execute(_UPSERT_DECISION, (unit_id, decision, _now()))
+        pin_units(conn, [unit_id])
     if decision == "keep":
         _confirm_document(conn, unit_id)
 
@@ -80,12 +83,14 @@ def correct_group(conn: sqlite3.Connection, settings, unit_id: str, grp: str) ->
     unapplied Delete is cleared (e.g. a bulk Delete, which dokumen-identitas forbids).
     An unapplied Keep stays. No file moves. Returns the new primary category.
     """
+    from arsipbersih.ai.feedback import pin_units
     from arsipbersih.ai.store import add_feedback
     from arsipbersih.classify import reclassify_units, reset_review_state
 
     with conn:
         row = conn.execute("select primary_category from units where id=?", (unit_id,)).fetchone()
         old = row[0] if row else None
+        pin_units(conn, [unit_id])
         add_feedback(conn, unit_id, grp, "koreksi", commit=False)
         new = reclassify_units(conn, settings, [unit_id], commit=False).get(unit_id, old)
         if new != old:
@@ -123,6 +128,8 @@ def record_bulk_discard(conn: sqlite3.Connection, unit_ids: list[str]) -> list[s
     grid = sorted(GRID_CATEGORIES - NO_BULK_DISCARD)
     cats = ",".join("?" * len(grid))
     now = _now()
+    from arsipbersih.ai.feedback import pin_units
+
     recorded: list[str] = []
     with conn:
         for i in range(0, len(ids), _CHUNK):
@@ -139,6 +146,7 @@ def record_bulk_discard(conn: sqlite3.Connection, unit_ids: list[str]) -> list[s
                 )
             ]
             conn.executemany(_UPSERT_DECISION, [(uid, "discard", now) for uid in todo])
+            pin_units(conn, todo)
             recorded.extend(todo)
     return recorded
 
@@ -164,8 +172,11 @@ def clear(conn: sqlite3.Connection, unit_id: str) -> None:
 
 
 def mark_seen(conn: sqlite3.Connection, unit_ids: list[str]) -> None:
+    from arsipbersih.ai.feedback import pin_units
+
     with conn:
         conn.executemany("update units set seen=1 where id=?", [(u,) for u in unit_ids])
+        pin_units(conn, unit_ids)
 
 
 def accept_suggestions(conn: sqlite3.Connection, group_ids: list[str]) -> list[str]:

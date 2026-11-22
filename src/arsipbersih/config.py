@@ -49,6 +49,8 @@ class Settings:
     accidental_sharpness_max: float = 15.0  # [Claude] on 64x64 frames
     generic_folders: tuple[str, ...] = DEFAULT_GENERIC_FOLDERS
     ai_head: str = "zeroshot"  # AI classification head: "zeroshot" or "trained-vN"
+    ai_retrain_every: int = 20  # new training examples before a background retrain (D-045)
+    ai_autoadopt_paused: bool = False  # set by "Kembalikan model sebelumnya"
     ai_threads: int = 4  # onnxruntime intra-op threads for the vision encoder
     ai_batch: int = 16  # crops per embedding batch
 
