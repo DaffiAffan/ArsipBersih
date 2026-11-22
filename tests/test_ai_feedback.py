@@ -52,3 +52,10 @@ def test_pin_is_kept_on_second_touch(review_db_ai):
     _set_head(conn, "trained-v1")
     record(conn, a, "keep")
     assert pinned_heads(conn)[a] == "zeroshot"
+
+
+def test_mark_seen_ignores_unknown_unit_id(review_db_ai):
+    conn, (a,) = review_db_ai("screenshot", n=1)
+    mark_seen(conn, [a, "missing-id"])
+    assert set(pinned_heads(conn)) == {a}
+    assert conn.execute("select seen from units where id=?", (a,)).fetchone()[0] == 1

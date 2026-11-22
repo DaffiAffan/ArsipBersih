@@ -21,9 +21,10 @@ def pin_units(conn: sqlite3.Connection, unit_ids: list[str], head: str | None = 
         return
     head = head or canonical_head_name(load_settings(conn).ai_head)
     now = _now()
+    # select from units: an unknown id (stale tab) is skipped, not a foreign-key error
     conn.executemany(
-        "insert or ignore into ai_pins (unit_id, head, created_at) values (?, ?, ?)",
-        [(u, head, now) for u in dict.fromkeys(unit_ids)],
+        "insert or ignore into ai_pins (unit_id, head, created_at) select id, ?, ? from units where id = ?",
+        [(head, now, u) for u in dict.fromkeys(unit_ids)],
     )
 
 
