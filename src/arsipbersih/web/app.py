@@ -13,7 +13,6 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
-from ..ai.feedback import backfill
 from ..backup import backup_db
 from ..db import open_db
 from ..lock import RootLock
@@ -124,11 +123,7 @@ def create_app(
     app.state.root = Path(root)
     app.state.templates = Jinja2Templates(directory=str(WEB_DIR / "templates"))
     app.state.jobs = JobRunner()
-    conn = open_db(app.state.root)  # create/upgrade the schema once, before concurrent requests
-    try:
-        backfill(conn)  # Fase 1.6: pins and confirmations from reviews made before it
-    finally:
-        conn.close()
+    open_db(app.state.root).close()  # create/upgrade the schema once, before concurrent requests
     app.state.start_jobs = start_jobs
     app.state.root_lock = root_lock
 

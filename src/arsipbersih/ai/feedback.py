@@ -99,11 +99,16 @@ def backfill(conn: sqlite3.Connection) -> None:
         conn.execute(
             "delete from ai_feedback where source='konfirmasi' and rowid not in"
             " (select max(rowid) from ai_feedback where source='konfirmasi' group by unit_id)")
+        cats = sorted(AI_CATEGORIES)
+        marks = ",".join("?" * len(cats))
         rows = conn.execute(
-            "select d.unit_id from decisions d join units u on u.id=d.unit_id where not ("
-            " d.decision='discard' and exists (select 1 from decisions d2 join units u2 on u2.id=d2.unit_id"
-            "  where d2.unit_id != d.unit_id and d2.decision='discard' and d2.decided_at=d.decided_at"
-            "  and u2.primary_category is u.primary_category))"
+            "with bulk as (select d.decided_at, u.primary_category from decisions d"
+            " join units u on u.id=d.unit_id where d.decision='discard'"
+            " group by d.decided_at, u.primary_category having count(*) > 1)"
+            " select d.unit_id from decisions d join units u on u.id=d.unit_id"
+            f" where u.primary_category in ({marks}) and not (d.decision='discard' and exists"
+            " (select 1 from bulk b where b.decided_at=d.decided_at"
+            " and b.primary_category=u.primary_category))", cats
         ).fetchall()
         for (uid,) in rows:
             confirm_decision(conn, uid)

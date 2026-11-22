@@ -301,4 +301,8 @@ def open_db(root: Path, *, check_same_thread: bool = True) -> sqlite3.Connection
                          (VIDEO_META_REFRESH_KEY,))
         conn.execute(f"pragma user_version={SCHEMA_VERSION}")
         conn.commit()
+        if 0 < old < 6:  # Fase 1.6: pins + confirmations from earlier reviews, before any command
+            from .ai.feedback import backfill  # runs (classify, train-head, scan, serve)
+
+            backfill(conn)
     return conn

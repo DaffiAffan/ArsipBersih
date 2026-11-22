@@ -149,10 +149,23 @@ def test_ai_guess_shows_pinned_label(review_db_ai):
     assert ai_guess(conn, a)["grp"] == "keuangan"
 
 
-def test_create_app_runs_backfill(tmp_path):
+def test_upgrade_from_v5_runs_backfill(tmp_path):
     from arsipbersih.db import open_db
-    from arsipbersih.web.app import create_app
 
-    create_app(tmp_path, start_jobs=False)
     conn = open_db(tmp_path)
-    assert conn.execute("select 1 from settings where key='fase16_backfill_done'").fetchone()
+    conn.execute("insert into units(id, location, seen) values('u1', 'review', 1)")
+    conn.execute("delete from settings where key='fase16_backfill_done'")
+    conn.execute("pragma user_version=5")
+    conn.commit()
+    conn.close()
+    conn = open_db(tmp_path)  # what classify/train-head/serve/scan all do first
+    assert set(pinned_heads(conn)) == {"u1"}
+
+
+def test_clear_after_apply_keeps_confirmation(review_db_ai):
+    conn, (a,) = review_db_ai("dokumen-keuangan", n=1)
+    record(conn, a, "keep")
+    conn.execute("update decisions set applied=1 where unit_id=?", (a,))
+    conn.commit()
+    clear(conn, a)
+    assert effective_feedback(conn)[a] == ("keuangan", "konfirmasi")
