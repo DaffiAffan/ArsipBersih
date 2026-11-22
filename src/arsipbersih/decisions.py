@@ -66,13 +66,12 @@ _UPSERT_DECISION = (
 
 
 def record(conn: sqlite3.Connection, unit_id: str, decision: Literal["keep", "discard"]) -> None:
-    from arsipbersih.ai.feedback import pin_units
+    from arsipbersih.ai.feedback import confirm_decision, pin_units
 
     with conn:
         conn.execute(_UPSERT_DECISION, (unit_id, decision, _now()))
         pin_units(conn, [unit_id])
-    if decision == "keep":
-        _confirm_document(conn, unit_id)
+        confirm_decision(conn, unit_id)
 
 
 def correct_group(conn: sqlite3.Connection, settings, unit_id: str, grp: str) -> str | None:
@@ -96,23 +95,6 @@ def correct_group(conn: sqlite3.Connection, settings, unit_id: str, grp: str) ->
         if new != old:
             reset_review_state(conn, unit_id)
     return new
-
-
-def _confirm_document(conn: sqlite3.Connection, unit_id: str) -> None:
-    """A Keep in a document category confirms the AI group (training data for train-head).
-
-    Always recorded; an owner correction still wins (see ai.store.effective_feedback).
-    """
-    from arsipbersih.ai.heads import GROUP_TO_CATEGORY
-    from arsipbersih.ai.store import add_feedback
-
-    row = conn.execute("select primary_category from units where id=?", (unit_id,)).fetchone()
-    cat = row[0] if row else None
-    if not cat or not cat.startswith("dokumen-"):
-        return
-    grp = next((g for g, c in GROUP_TO_CATEGORY.items() if c == cat), None)
-    if grp:
-        add_feedback(conn, unit_id, grp, "konfirmasi")
 
 
 # Identity guesses must be checked one by one: never part of a bulk Delete (spec 7.7).
@@ -154,6 +136,8 @@ def record_bulk_discard(conn: sqlite3.Connection, unit_ids: list[str]) -> list[s
 def clear_unapplied(conn: sqlite3.Connection, unit_ids: list[str]) -> int:
     """Remove the unapplied decisions of exactly these units, in one transaction.
     Applied decisions are history and stay. Returns the number removed."""
+    from arsipbersih.ai.feedback import withdraw
+
     ids = list(dict.fromkeys(unit_ids))
     n = 0
     with conn:
@@ -163,11 +147,15 @@ def clear_unapplied(conn: sqlite3.Connection, unit_ids: list[str]) -> int:
             n += conn.execute(
                 f"delete from decisions where applied=0 and unit_id in ({marks})", part
             ).rowcount
+        withdraw(conn, ids)
     return n
 
 
 def clear(conn: sqlite3.Connection, unit_id: str) -> None:
+    from arsipbersih.ai.feedback import withdraw
+
     with conn:
+        withdraw(conn, [unit_id])  # before the row goes: an applied decision keeps its confirmation
         conn.execute("delete from decisions where unit_id=?", (unit_id,))
 
 

@@ -434,13 +434,12 @@ def ai_guess(conn: sqlite3.Connection, unit_id: str, head: str | None = None) ->
     if fb is not None:
         grp, sub, prob, source = fb["grp"], None, None, "koreksi"
     else:
-        lab = conn.execute(
-            "select grp, sub, prob from ai_labels where unit_id = ? and head = ?",
-            (unit_id, canonical_head_name(head or load_settings(conn).ai_head)),
-        ).fetchone()
+        from ..ai.feedback import unit_label
+
+        lab = unit_label(conn, unit_id, head)  # a touched unit shows the label it was classified by
         if lab is None:
             return None
-        grp, sub, prob, source = lab["grp"], lab["sub"], lab["prob"], "ai"
+        grp, sub, prob, source = lab[0], lab[1], lab[2], "ai"
     label = AI_GROUP_NAMES.get(grp, grp)
     if grp == "lainnya" and conn.execute(
         "select 1 from units u join files f on f.id = u.primary_file_id where u.id = ? and f.kind = 'video'",

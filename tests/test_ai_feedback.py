@@ -59,3 +59,100 @@ def test_mark_seen_ignores_unknown_unit_id(review_db_ai):
     mark_seen(conn, [a, "missing-id"])
     assert set(pinned_heads(conn)) == {a}
     assert conn.execute("select seen from units where id=?", (a,)).fetchone()[0] == 1
+
+
+# --- confirmations (Task 2, D-043/D-046) ------------------------------------------------------
+
+from arsipbersih.ai.feedback import backfill  # noqa: E402
+from arsipbersih.ai.store import effective_feedback  # noqa: E402
+from arsipbersih.decisions import clear, clear_unapplied  # noqa: E402
+
+
+def _konfirmasi(conn, uid=None):
+    sql = "select count(*) from ai_feedback where source='konfirmasi'"
+    return conn.execute(sql + (" and unit_id=?" if uid else ""), (uid,) if uid else ()).fetchone()[0]
+
+
+def test_single_discard_in_ai_category_confirms_label_group(review_db_ai):
+    conn, (a,) = review_db_ai("dokumen-keuangan", n=1)
+    record(conn, a, "discard")
+    assert effective_feedback(conn)[a] == ("keuangan", "konfirmasi")
+
+
+def test_bulk_discard_never_confirms(review_db_ai):
+    conn, ids = review_db_ai("download-meme", n=3)
+    record_bulk_discard(conn, list(ids))
+    assert effective_feedback(conn) == {}
+
+
+def test_rule_only_category_is_not_confirmed(review_db_ai):
+    # the folder name makes these screenshots by rule; the AI says "Foto biasa"
+    conn, (a,) = review_db_ai("screenshot", n=1, grp="lainnya")
+    record(conn, a, "keep")
+    assert a not in effective_feedback(conn)
+
+
+def test_correction_still_wins_over_later_confirmation(review_db_ai):
+    conn, (a,) = review_db_ai("dokumen-keuangan", n=1)
+    correct_group(conn, load_settings(conn), a, "kertas")
+    record(conn, a, "keep")
+    assert effective_feedback(conn)[a] == ("kertas", "koreksi")
+
+
+def test_clear_withdraws_unapplied_confirmation(review_db_ai):
+    conn, (a, b) = review_db_ai("dokumen-keuangan", n=2)
+    record(conn, a, "keep")
+    record(conn, b, "discard")
+    clear(conn, a)
+    clear_unapplied(conn, [b])
+    assert effective_feedback(conn) == {}
+
+
+def test_keep_discard_keep_leaves_one_row(review_db_ai):
+    conn, (a,) = review_db_ai("dokumen-keuangan", n=1)
+    for d in ("keep", "discard", "keep"):
+        record(conn, a, d)
+    assert _konfirmasi(conn, a) == 1
+
+
+def test_confirmation_uses_pinned_label_after_head_change(review_db_ai):
+    conn, (a,) = review_db_ai("dokumen-keuangan", n=1)
+    mark_seen(conn, [a])
+    store.save_labels(conn, "trained-v1", "v1", [(a, "lainnya", None, 0.9)])
+    _set_head(conn, "trained-v1")
+    record(conn, a, "discard")
+    assert effective_feedback(conn)[a] == ("keuangan", "konfirmasi")
+
+
+def test_backfill_skips_old_bulk_and_is_idempotent(review_db_ai):
+    conn, (a, b, c) = review_db_ai("dokumen-keuangan", n=3)
+    conn.executemany(
+        "insert into decisions (unit_id, decision, decided_at, applied) values (?, 'discard', ?, 0)",
+        [(a, "2026-11-19T10:00:00"), (b, "2026-11-19T10:00:00"), (c, "2026-11-19T10:05:00")],
+    )
+    store.add_feedback(conn, c, "keuangan", "konfirmasi")
+    store.add_feedback(conn, c, "keuangan", "konfirmasi")
+    conn.commit()
+    backfill(conn)
+    backfill(conn)
+    assert set(effective_feedback(conn)) == {c} and _konfirmasi(conn) == 1
+    assert set(pinned_heads(conn)) == {a, b, c}
+
+
+def test_ai_guess_shows_pinned_label(review_db_ai):
+    from arsipbersih.web.queries import ai_guess
+
+    conn, (a,) = review_db_ai("dokumen-keuangan", n=1)
+    mark_seen(conn, [a])
+    store.save_labels(conn, "trained-v1", "v1", [(a, "lainnya", None, 0.9)])
+    _set_head(conn, "trained-v1")
+    assert ai_guess(conn, a)["grp"] == "keuangan"
+
+
+def test_create_app_runs_backfill(tmp_path):
+    from arsipbersih.db import open_db
+    from arsipbersih.web.app import create_app
+
+    create_app(tmp_path, start_jobs=False)
+    conn = open_db(tmp_path)
+    assert conn.execute("select 1 from settings where key='fase16_backfill_done'").fetchone()

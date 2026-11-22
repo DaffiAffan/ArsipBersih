@@ -13,6 +13,7 @@ from datetime import date, datetime
 from pathlib import Path
 
 from .ai import stage as ai_stage
+from .ai.feedback import backfill as backfill_feedback
 from .classify import run_classify
 from .config import load_settings
 from .dating.infer import DatesResult, run_dates
@@ -147,6 +148,7 @@ def run_scan(
                 return True
             return False
 
+        backfill_feedback(conn)  # Fase 1.6: pin units touched before it, before anything reclassifies
         journal_errors: list[str] = []
         reconcile(conn, root, journal_errors)  # settle any interrupted batch first
         summary.warnings.extend(f"journal: {e}" for e in journal_errors)
