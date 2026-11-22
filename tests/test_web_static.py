@@ -143,3 +143,10 @@ def test_static_response_has_no_cache_header(tmp_path):
     client = TestClient(create_app(tmp_path, start_jobs=False, allowed_hosts={"testserver"}))
     r = client.get("/static/favicon.svg")
     assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"
+
+
+def test_latihan_page_and_ai_notice_are_wired():
+    base = Path("src/arsipbersih/web/templates/base.html").read_text(encoding="utf-8")
+    assert '"pages/latihan"' in base and "/static/components/ai-notice.js" in base
+    assert (CSS / "pages" / "latihan.css").is_file()
+    assert Path("src/arsipbersih/web/static/pages/latihan.js").is_file()

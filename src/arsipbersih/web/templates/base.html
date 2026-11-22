@@ -13,7 +13,7 @@
       "components/toast", "components/dialog", "components/popover", "components/menu",
       "components/steps", "components/danger-zone", "components/sidebar",
       "pages/home", "pages/review", "pages/viewer", "pages/plan", "pages/history",
-      "pages/report", "pages/dates", "pages/settings"] %}
+      "pages/report", "pages/dates", "pages/settings", "pages/latihan"] %}
   <link rel="stylesheet" href="/static/css/{{ css }}.css">
   {% endfor %}
   <script>
@@ -46,6 +46,7 @@
     mountJobBar(document.getElementById("job-status"));
   </script>
   <script type="module" src="/static/components/sidebar.js"></script>
+  <script type="module" src="/static/components/ai-notice.js"></script>
   {% block scripts %}{% endblock %}
 </body>
 </html>
