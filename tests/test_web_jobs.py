@@ -160,3 +160,19 @@ def test_drain_installs_sigint_handler_during_wait_and_restores(monkeypatch):
     assert calls[1][1] is sentinel
     calls[0][1](signal.SIGINT, None)
     assert exits == [130]
+
+
+def test_move_job_backs_up_db_first(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from arsipbersih.web.app import create_app
+
+    app = create_app(tmp_path, start_jobs=False, allowed_hosts={"testserver"})
+    client = TestClient(app)
+    from arsipbersih.web.routes.history import PURGE_CONFIRM
+
+    r = client.post("/api/trash/purge", json={"expected_files": 0, "expected_bytes": 0, "confirm": PURGE_CONFIRM},
+                    headers={"X-ArsipBersih": "1"})
+    assert r.status_code == 202
+    app.state.jobs.wait()
+    assert list((tmp_path / ".arsipbersih" / "backup").glob("arsip-*.db"))

@@ -10,6 +10,7 @@ from pathlib import Path
 from fastapi import Request
 from fastapi.responses import HTMLResponse, JSONResponse
 
+from ..backup import backup_db
 from ..db import open_db
 from .jobs import JobBusy, JobPrecheckFailed
 from .labels import CATEGORY_LABELS
@@ -44,12 +45,18 @@ def render(request: Request, template: str, **ctx) -> HTMLResponse:
     return request.app.state.templates.TemplateResponse(request, template, ctx)
 
 
+# Jobs that move or delete files, or rewrite dates: copy the DB first.
+BACKUP_KINDS = frozenset({"apply", "tidy", "undo", "purge", "write-dates"})
+
+
 def start_job(request: Request, kind: str, label: str, fn) -> JSONResponse:
     seen = getattr(getattr(request, "state", None), "root", None)
 
     def same_root() -> bool:  # runs under the job lock, atomic with POST /api/root
         return seen is None or request.app.state.root == seen
 
+    if kind in BACKUP_KINDS and not request.app.state.jobs.busy():
+        backup_db(request.app.state.root)
     try:
         state = request.app.state.jobs.start(kind, label, fn, precheck=same_root)
     except JobBusy as exc:

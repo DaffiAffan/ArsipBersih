@@ -14,6 +14,7 @@ import typer
 
 from .calibrate import suggest_blur_threshold
 from .config import load_settings, save_settings
+from .backup import backup_db
 from .db import open_db
 from .events import EventSummary, add_override, run_events
 from .layout import REVIEW_DIR, SOURCE_DIR, STATE_DIR
@@ -317,6 +318,7 @@ def tidy(
 ) -> None:
     """Move everything from Sumber/ into Arsip/ and _review/."""
     with _root_locked(root):
+        backup_db(root)
         _tidy(root, yes)
 
 
@@ -366,6 +368,7 @@ def undo(
         typer.echo("Error: give exactly one of --batch ID or --all.", err=True)
         raise typer.Exit(2)
     with _root_locked(root):
+        backup_db(root)
         _undo(root, batch, all_)
 
 

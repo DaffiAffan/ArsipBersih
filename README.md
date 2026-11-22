@@ -29,6 +29,22 @@ uv run arsipbersih serve ROOT [--port 8765]     # review UI at http://127.0.0.1:
 
 `tidy` refuses to run if the last `scan` did not finish. Nothing is ever deleted: discarded files go to `_sampah/` and every move is journaled and undoable.
 
+## Panduan singkat (satu HP)
+
+1. **Salin** isi HP ke `ROOT/Sumber/<Nama-HP>/` (DCIM, Pictures, WhatsApp Media, Download, …). Jangan kosongkan HP sampai hasilnya sudah dicek.
+2. **Scan:** `uv run arsipbersih scan ROOT`. Bisa dijeda dengan Ctrl+C dan dilanjutkan dengan perintah yang sama.
+3. **Buka UI:** `uv run arsipbersih serve ROOT`, lalu buka http://127.0.0.1:8765.
+4. **Rencana → Rapikan:** pindahkan semuanya ke `Arsip/` dan `_review/`.
+5. **Review** tiap kategori di sidebar. `S` = Simpan, `D` = Buang, `Shift+D` = Buang semua yang belum disimpan di layar ini. Kalau tebakan AI salah, pakai **Ubah kelompok** dulu sebelum memutuskan.
+6. **Terapkan:** yang disimpan masuk `Arsip/`, yang dibuang masuk `_sampah/`. Yang belum diputuskan tetap di review.
+7. **Kosongkan sampah** (Riwayat) hanya kalau sudah yakin. Ini satu-satunya penghapusan permanen, dan butuh konfirmasi.
+
+Lain-lain:
+- **Undo:** setiap perpindahan bisa dibatalkan di halaman **Riwayat**, atau dengan `undo ROOT --batch ID`.
+- **Backup database:** salinan otomatis ada di `ROOT/.arsipbersih/backup/`. Dibuat saat `serve` mulai dan sebelum setiap pemindahan file, paling sering sekali per 10 menit, dan disimpan 10 terakhir.
+- **Pernah dibuang:** foto/video dari HP berikutnya yang sama persis dengan yang sudah pernah Anda buang dikumpulkan di kategori ini, supaya bisa dibuang sekaligus. Salinan dari foto yang pernah Anda Simpan tidak pernah masuk ke sini.
+- **Latihan AI:** setiap Simpan/Buang satu per satu dan setiap Ubah kelompok di kategori AI menjadi bahan belajar. AI berlatih sendiri di belakang layar dan hanya memakai model baru kalau hasil ujinya lebih baik. Foto yang sudah Anda buka atau putuskan tidak pernah dipindah oleh AI. Progres dan tombol **Kembalikan model sebelumnya** ada di halaman Latihan AI.
+
 ## UI rules (Aturan tampilan)
 
 The review UI (`src/arsipbersih/web/`) is FastAPI + Jinja2 + plain ES modules + plain CSS, with no build step. When you change it:

@@ -133,3 +133,13 @@ def test_ui_text_has_no_old_terms_or_em_dash():
             if "—" in s or _old_term(s) or "Trash" in s:
                 found.append((py.name, s))
     assert not found, found
+
+
+def test_static_response_has_no_cache_header(tmp_path):
+    from fastapi.testclient import TestClient
+
+    from arsipbersih.web.app import create_app
+
+    client = TestClient(create_app(tmp_path, start_jobs=False, allowed_hosts={"testserver"}))
+    r = client.get("/static/favicon.svg")
+    assert r.status_code == 200 and r.headers["cache-control"] == "no-cache"

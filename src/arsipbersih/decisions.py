@@ -21,6 +21,7 @@ from arsipbersih.hashing import sha256_file
 from arsipbersih.db import new_id
 from arsipbersih.layout import TRASH_DIR, long_path
 from arsipbersih.mover import (
+    XMP_TRASH_DIR,
     BatchResult,
     _abs,
     execute,
@@ -313,11 +314,22 @@ def _settle(conn: sqlite3.Connection, keep: list[str], discard: list[str]) -> No
 # --- purge -------------------------------------------------------------------------------
 
 
+# Our date sidecars detached by undo (mover.XMP_TRASH_DIR): purged with the trash too (D1).
+_XMP_TRASH_FILES = (
+    "select f.id, f.unit_id, f.rel_path, f.size, 0 from files f"
+    " where f.unit_id is null and f.purged=0 and f.missing=0"
+    f" and substr(f.rel_path,1,{len(XMP_TRASH_DIR) + 1})='{XMP_TRASH_DIR}/'"
+    " and f.id in (select file_id from xmp_writes)"
+)
+
+
 def trash_totals(conn: sqlite3.Connection) -> tuple[int, int]:
     row = conn.execute(
-        "select count(*), coalesce(sum(f.size), 0) from files f join units u on u.id=f.unit_id"
+        "select count(*), coalesce(sum(size), 0) from ("
+        " select f.size from files f join units u on u.id=f.unit_id"
         " where u.location='trash' and f.purged=0 and f.missing=0"
         f" and substr(f.rel_path,1,{_TRASH_PREFIX_LEN})='{_TRASH_PREFIX}'"
+        f" union all select size from ({_XMP_TRASH_FILES}))"
     ).fetchone()
     return int(row[0]), int(row[1])
 
@@ -382,7 +394,7 @@ def purge_trash(
         " from files f join units u on u.id=f.unit_id"
         " where u.location='trash' and f.purged=0 and f.missing=0"
         f" and substr(f.rel_path,1,{_TRASH_PREFIX_LEN})='{_TRASH_PREFIX}' order by f.rowid"
-    ).fetchall()
+    ).fetchall() + conn.execute(_XMP_TRASH_FILES).fetchall()
     if not rows:
         return 0
     if not os.path.isdir(long_path(root / TRASH_DIR)):
