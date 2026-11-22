@@ -383,15 +383,18 @@ def _undo(root: Path, batch: Optional[str], all_: bool) -> None:
             raise typer.Exit(1)
         try:
             result = undo_all(conn, root) if all_ else undo_batch(conn, root, batch)
-            from .rediscard import refresh
-
-            refresh(conn, load_settings(conn))
         except UnknownBatch:
             typer.echo(f"Unknown batch: {batch}")
             raise typer.Exit(1)
         except NotUndoable as e:
             typer.echo(f"Cannot undo: {e}")
             raise typer.Exit(1)
+        try:  # restored units: their copies leave Pernah dibuang
+            from .rediscard import refresh
+
+            refresh(conn, load_settings(conn))
+        except Exception as e:  # noqa: BLE001 - never hide a finished undo; the next scan catches up
+            result.errors.append(f"could not refresh Pernah dibuang: {type(e).__name__}: {e}")
     finally:
         conn.close()
     typer.echo(f"Restored units: {result.moved_units}; failed units: {result.failed_units}")

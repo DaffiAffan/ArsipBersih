@@ -110,3 +110,34 @@ def test_undo_restore_clears_pernah_dibuang(root):
     undo_batch(conn, root, res.batch_id)
     rediscard.refresh(conn, Settings())
     assert _cat(conn, copy) != "pernah-dibuang"
+
+
+# --- review fixes -----------------------------------------------------------------------------
+
+def test_decision_in_pernah_dibuang_survives_refresh_and_scan(root):
+    conn = open_db(root)
+    _unit(conn, root, "_sampah/burem/HP-1/a.jpg", location="trash", sha="h1", decision="discard", applied=1)
+    copy = _unit(conn, root, "_review/pernah-dibuang/HP-2/a.jpg", location="review", sha="h1")
+    other = _unit(conn, root, "_review/burem/HP-2/z.jpg", location="review", sha="zz", category="burem")
+    run_classify(conn, Settings())
+    assert _cat(conn, copy) == "pernah-dibuang"
+    record_bulk_discard(conn, [copy])
+    record(conn, other, "keep")
+    apply_category(conn, root, "burem")  # refresh runs here
+    run_classify(conn, Settings())       # and a later scan
+    assert _cat(conn, copy) == "pernah-dibuang"
+    assert conn.execute("select decision from decisions where unit_id=?", (copy,)).fetchone()[0] == "discard"
+
+
+def test_hash_once_archived_stays_kept_after_undo(root):
+    conn = open_db(root)
+    _unit(conn, root, "_sampah/x/HP-2/a.jpg", location="trash", sha="h1", decision="discard", applied=1)
+    k = _unit(conn, root, "Sumber/HP-1/a.jpg", location="source", sha="h1")
+    fid = conn.execute("select primary_file_id from units where id=?", (k,)).fetchone()[0]
+    batch = new_id()
+    conn.execute("insert into batches (id, kind, label, created_at) values (?, 'rapikan', 'r', '2026-11-20')", (batch,))
+    conn.execute("insert into moves (id, batch_id, unit_id, file_id, src_rel, dst_rel, status, created_at)"
+                 " values (?, ?, ?, ?, 'Sumber/HP-1/a.jpg', 'Arsip/2024/2024-01/a.jpg', 'undone', '2026-11-20')",
+                 (new_id(), batch, k, fid))
+    conn.commit()  # K was tidied into Arsip, then the batch was undone
+    assert k not in rediscard.rediscarded_units(conn)
