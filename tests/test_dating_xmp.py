@@ -90,6 +90,25 @@ def test_write_dates_creates_sidecar_and_registers_it(root):
     assert (again.written, again.rewritten, again.unchanged) == (0, 0, 1)
 
 
+def test_own_sidecar_is_not_reported_as_changed(root):
+    """Our .xmp rows track size and mtime on write and rewrite: no G7 'changed' warning."""
+    from arsipbersih.inventory import run_inventory
+
+    conn = open_db(root)
+    uid, fid = _add_unit(conn, root, "Arsip/2023/2023-06/IMG-20230601-WA0001.jpg")
+    media = root / "Arsip/2023/2023-06/IMG-20230601-WA0001.jpg"
+    # _add_unit stores no mtime: baseline the media row as a scan would.
+    conn.execute("update files set mtime_ns=? where id=?", (os.stat(media).st_mtime_ns, fid))
+    conn.commit()
+    assert write_dates(conn, root, SETTINGS).written == 1
+    assert run_inventory(conn, root).changed_kept == 0
+
+    store.set_override(conn, uid, "2019-05-01T12:00:00", "month", "manual", None, "owner")
+    assert write_dates(conn, root, SETTINGS).rewritten == 1
+    r = run_inventory(conn, root)
+    assert (r.changed_kept, r.changed_kept_paths) == (0, [])
+
+
 def test_exif_dated_unit_gets_no_xmp(root):
     conn = open_db(root)
     _add_unit(conn, root, "Arsip/2023/2023-06/IMG_1.jpg", taken_at="2023-06-01T10:00:00",

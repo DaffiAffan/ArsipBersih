@@ -126,6 +126,16 @@ def test_changed_archive_file_is_reported(root, make_image):
     assert "changed: Arsip/2023/2023-06/IMG_1.jpg" in warnings
 
 
+def test_changed_archive_file_is_reported_even_if_no_longer_media(root, make_image):
+    p = make_image(root / "Arsip/2023/2023-06/IMG_1", fmt="JPEG")  # media by magic bytes only
+    conn = open_db(root)
+    run_inventory(conn, root)
+    assert conn.execute("select kind from files").fetchone()[0] == "photo"
+    p.write_text("not an image any more")
+    r = run_inventory(conn, root)
+    assert (r.changed_kept, r.changed_kept_paths) == (1, ["Arsip/2023/2023-06/IMG_1"])
+
+
 def test_changed_review_file_is_reported_and_keeps_its_hash(root, make_image):
     p = make_image(root / "Sumber/HP/IMG_1.jpg")
     conn = open_db(root)

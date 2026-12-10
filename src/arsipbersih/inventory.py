@@ -150,14 +150,16 @@ def run_inventory(conn: sqlite3.Connection, root: Path) -> InventoryResult:
                         conn.execute("update files set missing=0 where id=?", (row["id"],))
                     result.unchanged += 1
                     continue
+                if top == ARCHIVE_DIR and not row["purged"]:
+                    # Before the kind check: a changed file that no longer reads as media must
+                    # still be reported. Media is re-analysed below, as before.
+                    result.record_changed_kept(rel)
             kind = detect_kind(abs_path)
             if kind is Kind.OTHER:
                 result.non_media += 1
                 continue
             ext = abs_path.suffix.lower().lstrip(".")
             if row is not None:
-                if top == ARCHIVE_DIR and not row["purged"]:
-                    result.record_changed_kept(rel)  # still re-analysed below, as before
                 conn.execute(
                     "update files set size=?, mtime_ns=?, kind=?, ext=?, sha256=null,"
                     " hash_status=null, meta_status=null, visual_status=null, error=null,"
@@ -190,17 +192,17 @@ def run_inventory(conn: sqlite3.Connection, root: Path) -> InventoryResult:
             if key in seen_keys:
                 exists = False  # a case-only twin of a walked file: that file is another row's
             else:
-                path = long_path(root.joinpath(*row["rel_path"].split("/")))
-                exists = os.path.lexists(path)
-                if exists and _under(row["rel_path"], REVIEW_DIR):
-                    # _review/ is not walked: compare size/mtime here. The row is NOT reset, so
-                    # its stored hash stays and `report --check-hashes` flags the change too.
-                    try:
-                        st = os.stat(path)
-                        if (st.st_size, st.st_mtime_ns) != (row["size"], row["mtime_ns"]):
-                            result.record_changed_kept(row["rel_path"])
-                    except OSError:
-                        pass  # existence was just confirmed; an unreadable stat is not a change
+                # One lstat serves as the existence test (same as os.path.lexists) and, for
+                # _review/ (never walked), as the change check. The row is NOT reset, so its
+                # stored hash stays and `report --check-hashes` flags the change too.
+                try:
+                    st = os.lstat(long_path(root.joinpath(*row["rel_path"].split("/"))))
+                except (OSError, ValueError):
+                    st = None
+                exists = st is not None
+                if (st is not None and _under(row["rel_path"], REVIEW_DIR)
+                        and (st.st_size, st.st_mtime_ns) != (row["size"], row["mtime_ns"])):
+                    result.record_changed_kept(row["rel_path"])
             if exists and row["missing"]:
                 conn.execute("update files set missing=0 where id=?", (row["id"],))
             elif not exists and not row["missing"]:
