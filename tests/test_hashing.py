@@ -21,6 +21,24 @@ def test_every_media_file_and_sidecar_is_hashed(root, make_image):
     assert hashes == {sha256_file(a), sha256_file(b), sha256_file(aae)}
 
 
+def test_hashing_keeps_other_stages_errors(root, make_image):
+    """files.error is shared: a file hashed for the first time on a rescan (databases made before
+    D-052) must keep the video/metadata error another stage recorded."""
+    make_image(root / "Sumber/HP/a.jpg", seed=1)
+    (root / "Sumber/HP/broken.jpg").write_bytes(b"not an image")
+    conn = open_db(root); run_inventory(conn, root)
+    conn.execute("update files set error='video: decode failed' where rel_path='Sumber/HP/a.jpg'")
+    conn.execute("update files set error='metadata: unreadable' where rel_path='Sumber/HP/broken.jpg'")
+    (root / "Sumber/HP/broken.jpg").unlink()  # its hash fails now
+    conn.commit()
+    run_hashing(conn, root, Settings())
+    rows = dict(conn.execute("select rel_path, error from files").fetchall())
+    assert rows["Sumber/HP/a.jpg"] == "video: decode failed"
+    assert rows["Sumber/HP/broken.jpg"] == "metadata: unreadable"
+    status = conn.execute("select hash_status from files where rel_path='Sumber/HP/broken.jpg'").fetchone()[0]
+    assert status == "error"
+
+
 def test_hashing_resumes(root, make_image):
     a = make_image(root / "Sumber/HP/a.jpg"); (root / "Sumber/X").mkdir(); shutil.copy(a, root / "Sumber/X/a.jpg")
     conn = open_db(root); run_inventory(conn, root); run_hashing(conn, root, Settings())

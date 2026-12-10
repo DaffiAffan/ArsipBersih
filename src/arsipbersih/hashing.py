@@ -70,17 +70,19 @@ def run_hashing(
             chunk = pending[i : i + CHUNK_FILES]
             paths = [str(root / rel) for _, rel in chunk]
             results = list(pool.map(_hash_worker, paths))
+            # files.error is shared with the metadata/visual/video stages: never clear it here
+            # (inventory clears it when a file changes), and never overwrite another stage's error.
             with conn:
                 for (fid, _), (digest, err) in zip(chunk, results):
                     if err is None:
                         conn.execute(
-                            "update files set sha256=?, hash_status='done', error=null where id=?",
+                            "update files set sha256=?, hash_status='done' where id=?",
                             (digest, fid),
                         )
                         ok += 1
                     else:
                         conn.execute(
-                            "update files set hash_status='error', error=? where id=?",
+                            "update files set hash_status='error', error=coalesce(error, ?) where id=?",
                             (err, fid),
                         )
             done += len(chunk)
