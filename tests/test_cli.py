@@ -150,9 +150,21 @@ def test_report_check_hashes_changed_exits_1(root, mini_collection):
 
 @requires_exiftool
 def test_report_check_hashes_prints_note_when_skipped(root, mini_collection):
+    from arsipbersih.db import open_db
+
     runner.invoke(app, ["scan", str(root)])
+    clean = runner.invoke(app, ["report", str(root), "--check-hashes", "all"])
+    assert "skipped 0)" in clean.stdout and "Note:" not in clean.stdout
+    conn = open_db(root)
+    conn.execute(
+        "update files set sha256 = NULL, hash_status = NULL"
+        " where id = (select id from files where kind = 'photo' order by id limit 1)"
+    )
+    conn.commit()
+    conn.close()
     res = runner.invoke(app, ["report", str(root), "--check-hashes", "all"])
-    m = re.search(r"Hash check: \w+ \(checked \d+, skipped (\d+)\)", res.stdout)
-    assert m
-    if int(m.group(1)) > 0:
-        assert f"Note: {m.group(1)} files have no stored hash" in res.stdout
+    assert re.search(r"Hash check: OK \(checked \d+, skipped 1\)", res.stdout)
+    assert (
+        "Note: 1 files have no stored hash (scan not finished, or the file could not be read)"
+        in res.stdout
+    )

@@ -1,4 +1,8 @@
-"""SHA-256 hashing of size-colliding media files (exact-duplicate detection)."""
+"""SHA-256 of every media file and sidecar at scan time (D-052).
+
+Used for exact-duplicate detection and as the baseline for `report --check-hashes`, which
+proves a file's bytes never changed after it was scanned.
+"""
 from __future__ import annotations
 
 import hashlib
@@ -12,7 +16,9 @@ from arsipbersih.config import Settings
 from arsipbersih.layout import long_path
 
 CHUNK_FILES = 200
-_MEDIA = "('photo','raw','video','gopro_aux')"
+# Sidecars too: the owner's own .xmp/.aae must be checkable. They are never a unit's primary
+# file, so exact-duplicate groups (built from primary files) do not change.
+_MEDIA = "('photo','raw','video','gopro_aux','sidecar')"
 
 
 def sha256_file(path: Path, chunk: int = 1 << 20) -> str:
@@ -38,12 +44,7 @@ def _hash_worker(abs_path: str) -> tuple[str | None, str | None]:
 def _pending(conn: sqlite3.Connection) -> list[tuple[str, str]]:
     rows = conn.execute(
         f"select id, rel_path from files where missing=0 and purged=0 and kind in {_MEDIA}"
-        " and hash_status is null and size in ("
-        # purged files that kept their hash still count: a later copy must be recognised
-        f"  select size from files where kind in {_MEDIA} and"
-        "   ((missing=0 and purged=0) or (purged=1 and sha256 is not null))"
-        "  group by size having count(*) > 1)"
-        " order by id"
+        " and hash_status is null order by id"
     ).fetchall()
     return [(r[0], r[1]) for r in rows]
 

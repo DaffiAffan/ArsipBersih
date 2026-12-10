@@ -8,15 +8,17 @@ from arsipbersih.hashing import run_hashing, sha256_file
 from arsipbersih.inventory import run_inventory
 
 
-def test_only_size_collisions_are_hashed(root, make_image):
+def test_every_media_file_and_sidecar_is_hashed(root, make_image):
     a = make_image(root / "Sumber/HP/a.jpg", seed=1)
     (root / "Sumber/HP2").mkdir()
     shutil.copy(a, root / "Sumber/HP2/a_copy.jpg")
-    make_image(root / "Sumber/HP/b.jpg", seed=2, size=(640, 480))
+    b = make_image(root / "Sumber/HP/b.jpg", seed=2, size=(640, 480))
+    aae = root / "Sumber/HP/IMG_1.aae"
+    aae.write_text("<plist/>")
     conn = open_db(root); run_inventory(conn, root)
-    assert run_hashing(conn, root, Settings()) == 2
+    assert run_hashing(conn, root, Settings()) == 4
     hashes = {r[0] for r in conn.execute("select sha256 from files where sha256 is not null")}
-    assert hashes == {sha256_file(a)}
+    assert hashes == {sha256_file(a), sha256_file(b), sha256_file(aae)}
 
 
 def test_hashing_resumes(root, make_image):

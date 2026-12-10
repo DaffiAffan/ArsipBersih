@@ -127,6 +127,7 @@ def test_check_hashes_all_ok(root, mini_collection):
     conn = _scanned(root)
     res = check_hashes(conn, root, None)
     assert res.ok and res.checked == len(_candidates(conn)) and res.checked > 0
+    assert res.skipped == 0  # every media file and sidecar is hashed at scan (D-052)
 
 
 @requires_exiftool

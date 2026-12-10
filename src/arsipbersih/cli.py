@@ -412,7 +412,7 @@ def report(
     root: Path = _root_arg(),
     check_hashes_arg: Optional[str] = typer.Option(
         None, "--check-hashes", metavar="N|all",
-        help="Re-hash N random media files (or 'all') that have a stored hash and compare with the database.",
+        help="Re-hash N random media files (or 'all') and compare with the hash stored at scan time.",
     ),
 ) -> None:
     """Show collection totals and verify the database against the disk."""
@@ -491,8 +491,8 @@ def report(
         typer.echo(f"Hash check: {state} (checked {hc.checked}, skipped {hc.skipped})")
         if hc.skipped:
             typer.echo(
-                f"Note: {hc.skipped} files have no stored hash (only files whose size matches"
-                " another file are hashed during scan) and were not checked."
+                f"Note: {hc.skipped} files have no stored hash (scan not finished, or the file"
+                " could not be read) and were not checked."
             )
         for p in hc.changed:
             typer.echo(f"  changed: {p}")
