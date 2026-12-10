@@ -9,6 +9,7 @@ import hashlib
 import signal
 import sqlite3
 import threading
+from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
@@ -16,6 +17,9 @@ from arsipbersih.config import Settings
 from arsipbersih.layout import long_path
 
 CHUNK_FILES = 200
+# Every byte is read now (D-052): a 200-file batch holding a few large videos could keep a
+# pause (Ctrl+C) and the progress bar waiting for minutes on an external hard disk (G4).
+CHUNK_BYTES = 512 * 2**20
 # Sidecars too: the owner's own .xmp/.aae must be checkable. They are never a unit's primary
 # file, so exact-duplicate groups (built from primary files) do not change.
 _MEDIA = "('photo','raw','video','gopro_aux','sidecar')"
@@ -41,12 +45,29 @@ def _hash_worker(abs_path: str) -> tuple[str | None, str | None]:
         return None, f"{type(e).__name__}: {e}"
 
 
-def _pending(conn: sqlite3.Connection) -> list[tuple[str, str]]:
+def _pending(conn: sqlite3.Connection) -> list[tuple[str, str, int]]:
     rows = conn.execute(
-        f"select id, rel_path from files where missing=0 and purged=0 and kind in {_MEDIA}"
+        f"select id, rel_path, size from files where missing=0 and purged=0 and kind in {_MEDIA}"
         " and hash_status is null order by id"
     ).fetchall()
-    return [(r[0], r[1]) for r in rows]
+    return [(r[0], r[1], r[2] or 0) for r in rows]
+
+
+def _batches(
+    pending: list[tuple[str, str, int]], max_files: int, max_bytes: int
+) -> Iterator[list[tuple[str, str, int]]]:
+    """Consecutive batches of at most `max_files` files and `max_bytes` bytes; a file larger
+    than `max_bytes` on its own is a batch by itself."""
+    batch: list[tuple[str, str, int]] = []
+    size = 0
+    for item in pending:
+        if batch and (len(batch) >= max_files or size + item[2] > max_bytes):
+            yield batch
+            batch, size = [], 0
+        batch.append(item)
+        size += item[2]
+    if batch:
+        yield batch
 
 
 def run_hashing(
@@ -64,16 +85,15 @@ def run_hashing(
         return 0
     root = Path(root)
     with ProcessPoolExecutor(max_workers=settings.workers, initializer=_ignore_sigint) as pool:
-        for i in range(0, total, CHUNK_FILES):
+        for chunk in _batches(pending, CHUNK_FILES, CHUNK_BYTES):
             if stop is not None and stop.is_set():
                 break
-            chunk = pending[i : i + CHUNK_FILES]
-            paths = [str(root / rel) for _, rel in chunk]
+            paths = [str(root / rel) for _, rel, _ in chunk]
             results = list(pool.map(_hash_worker, paths))
             # files.error is shared with the metadata/visual/video stages: never clear it here
             # (inventory clears it when a file changes), and never overwrite another stage's error.
             with conn:
-                for (fid, _), (digest, err) in zip(chunk, results):
+                for (fid, _, _), (digest, err) in zip(chunk, results):
                     if err is None:
                         conn.execute(
                             "update files set sha256=?, hash_status='done' where id=?",

@@ -39,6 +39,30 @@ def test_hashing_keeps_other_stages_errors(root, make_image):
     assert status == "error"
 
 
+def test_batches_cap_by_count_and_bytes():
+    from arsipbersih.hashing import _batches
+
+    items = [("a", "a", 100), ("b", "b", 100), ("c", "c", 600), ("d", "d", 50)]
+    assert [[i[0] for i in b] for b in _batches(items, 200, 500)] == [["a", "b"], ["c"], ["d"]]
+    ones = [(str(n), str(n), 1) for n in range(1, 6)]
+    assert [[i[0] for i in b] for b in _batches(ones, 2, 500)] == [["1", "2"], ["3", "4"], ["5"]]
+
+
+def test_stop_takes_effect_between_size_capped_batches(root, make_image, monkeypatch):
+    import threading
+
+    from arsipbersih import hashing
+
+    for n in range(3):
+        make_image(root / f"Sumber/HP/{n}.jpg", seed=n)
+    conn = open_db(root); run_inventory(conn, root)
+    monkeypatch.setattr(hashing, "CHUNK_BYTES", 1)  # every file is its own batch
+    stop = threading.Event()
+    assert run_hashing(conn, root, Settings(), progress=lambda d, t: stop.set(), stop=stop) == 1
+    hashed = conn.execute("select count(*) from files where hash_status='done'").fetchone()[0]
+    assert hashed == 1
+
+
 def test_hashing_resumes(root, make_image):
     a = make_image(root / "Sumber/HP/a.jpg"); (root / "Sumber/X").mkdir(); shutil.copy(a, root / "Sumber/X/a.jpg")
     conn = open_db(root); run_inventory(conn, root); run_hashing(conn, root, Settings())
