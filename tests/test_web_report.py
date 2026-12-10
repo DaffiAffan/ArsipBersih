@@ -109,3 +109,10 @@ def test_cache_clear_refuses_junction(web, root, monkeypatch):
     state = web.app_ref.state.jobs.wait()
     assert state.status == "failed"
     assert f.exists()
+
+
+def test_api_report_includes_devices(web, conn_with):
+    conn = conn_with(_rows())
+    conn.close()
+    d = web.get("/api/report").json()
+    assert isinstance(d["devices"], list)

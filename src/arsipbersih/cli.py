@@ -32,7 +32,8 @@ from . import pipeline
 from .ai.model import ModelSetupError, model_status, setup_models
 from .pipeline import Progress, ScanIncomplete, SCAN_DONE_KEY, rapikan
 from .planner import REDATED_REASON, compute_plans
-from .report import build_report, verify
+from .report import build_report, check_hashes, verify
+from .runlog import format_run
 from .tools import check_tools
 
 app = typer.Typer(
@@ -243,6 +244,8 @@ def _scan(root: Path, workers: Optional[int]) -> None:
         typer.echo("Warnings:")
         for w in summary.warnings:
             typer.echo(f"  {w}")
+    if summary.run is not None:
+        typer.echo(format_run(summary.run))
     if summary.stopped:
         typer.echo(PAUSED)
         return
@@ -405,20 +408,43 @@ def _undo(root: Path, batch: Optional[str], all_: bool) -> None:
 
 
 @app.command()
-def report(root: Path = _root_arg()) -> None:
+def report(
+    root: Path = _root_arg(),
+    check_hashes_arg: Optional[str] = typer.Option(
+        None, "--check-hashes", metavar="N|all",
+        help="Re-hash N random media files (or 'all') that have a stored hash and compare with the database.",
+    ),
+) -> None:
     """Show collection totals and verify the database against the disk."""
+    sample: int | None = None
+    if check_hashes_arg is not None:
+        if check_hashes_arg.strip().lower() != "all":
+            try:
+                sample = int(check_hashes_arg)
+            except ValueError:
+                sample = 0
+            if sample <= 0:
+                typer.echo("Error: --check-hashes expects a positive number or 'all'.", err=True)
+                raise typer.Exit(2)
     conn = open_db(root)
     try:
         r = build_report(conn, root)
         v = verify(conn, root)
-    finally:
+    except BaseException:
         conn.close()
+        raise
     typer.echo(f"Total media: {r.total_media}")
     for loc, n in sorted(r.by_location.items()):
         typer.echo(f"  {loc}: {n}")
     typer.echo("By category:")
     for cat, n in sorted(r.by_category.items()):
         typer.echo(f"  {cat}: {n}")
+    typer.echo("By device:")
+    for d in r.devices:
+        typer.echo(
+            f"  {d.label}: {d.files} files (Sumber {d.source}, _review {d.review}, Arsip {d.archive},"
+            f" _sampah {d.trash}); duplicates of Arsip: {d.dup_of_archive}; pernah-dibuang: {d.rediscarded}"
+        )
     typer.echo(f"In _sampah: {human_bytes(r.bytes_in_trash)}")
     typer.echo(f"Saved by removing duplicates: {human_bytes(r.bytes_saved_duplicates)}")
     typer.echo(f"Non-media files left: {r.non_media_left}")
@@ -442,7 +468,37 @@ def report(root: Path = _root_arg()) -> None:
         typer.echo(f"  missing: {p}")
     for p in v.unexpected:
         typer.echo(f"  unexpected: {p}")
-    if not v.ok:
+    hc = None
+    hash_stopped = False
+    if check_hashes_arg is not None:
+        last = [-1.0]
+
+        def hash_progress(done: int, total: int) -> None:
+            now = time.monotonic()
+            if done < total and now - last[0] < 0.5:
+                return
+            last[0] = now
+            typer.echo(f"[hash-check] {done}/{total}")
+
+        try:
+            hc = check_hashes(conn, root, sample, progress=hash_progress)
+        except KeyboardInterrupt:
+            hash_stopped = True
+            typer.echo("Hash check: stopped")
+    conn.close()
+    if hc is not None:
+        state = "OK" if hc.ok else "FAILED"
+        typer.echo(f"Hash check: {state} (checked {hc.checked}, skipped {hc.skipped})")
+        if hc.skipped:
+            typer.echo(
+                f"Note: {hc.skipped} files have no stored hash (only files whose size matches"
+                " another file are hashed during scan) and were not checked."
+            )
+        for p in hc.changed:
+            typer.echo(f"  changed: {p}")
+        for p in hc.unreadable:
+            typer.echo(f"  unreadable: {p}")
+    if not v.ok or hash_stopped or (hc is not None and not hc.ok):
         raise typer.Exit(1)
 
 

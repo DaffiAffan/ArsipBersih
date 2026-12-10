@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import threading
 
 from conftest import requires_exiftool
@@ -114,3 +115,44 @@ def test_run_scan_raises_without_sumber(tmp_path):
 
     with pytest.raises(SourceMissing):
         run_scan(tmp_path)
+
+
+@requires_exiftool
+def test_cli_scan_prints_run_summary(root, mini_collection):
+    res = runner.invoke(app, ["scan", str(root)])
+    assert res.exit_code == 0
+    assert "Scan took " in res.stdout and "peak RAM:" in res.stdout
+
+
+@requires_exiftool
+def test_report_prints_devices(root, mini_collection):
+    runner.invoke(app, ["scan", str(root)])
+    res = runner.invoke(app, ["report", str(root)])
+    assert "By device:" in res.stdout
+    assert "  HP-A: " in res.stdout and "  HP-B: " in res.stdout
+
+
+def test_report_check_hashes_rejects_bad_value(root, mini_collection):
+    res = runner.invoke(app, ["report", str(root), "--check-hashes", "abc"])
+    assert res.exit_code == 2
+
+
+@requires_exiftool
+def test_report_check_hashes_changed_exits_1(root, mini_collection):
+    runner.invoke(app, ["scan", str(root)])
+    victim = root / "Sumber/HP-A/DCIM/Camera/IMG_20230601_100000.jpg"
+    with open(victim, "ab") as f:
+        f.write(b"x")
+    res = runner.invoke(app, ["report", str(root), "--check-hashes", "all"])
+    assert res.exit_code == 1
+    assert "changed: " in res.stdout
+
+
+@requires_exiftool
+def test_report_check_hashes_prints_note_when_skipped(root, mini_collection):
+    runner.invoke(app, ["scan", str(root)])
+    res = runner.invoke(app, ["report", str(root), "--check-hashes", "all"])
+    m = re.search(r"Hash check: \w+ \(checked \d+, skipped (\d+)\)", res.stdout)
+    assert m
+    if int(m.group(1)) > 0:
+        assert f"Note: {m.group(1)} files have no stored hash" in res.stdout
