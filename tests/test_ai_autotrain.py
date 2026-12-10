@@ -353,3 +353,19 @@ def test_resume_writes_only_pause_flag(tmp_path, monkeypatch):
     s = load_settings(conn)
     assert s.ai_autoadopt_paused is False
     assert s.ai_head == "trained-v9"
+
+
+def test_adopt_rolls_back_when_then_raises(tmp_path):
+    conn = make(tmp_path, LABELLED, untouched={"keuangan": 10})
+    cats = lambda: dict(conn.execute("select id, primary_category from units"))  # noqa: E731
+    autotrain._set(conn, "ai_head", "trained-v9")  # something adopt would overwrite
+    conn.commit()
+    before = cats()
+
+    def then(c, moved):
+        raise RuntimeError("run row failed")
+
+    with pytest.raises(RuntimeError):
+        autotrain.adopt(conn, tmp_path, "zeroshot", then)
+    assert cats() == before
+    assert load_settings(conn).ai_head == "trained-v9"

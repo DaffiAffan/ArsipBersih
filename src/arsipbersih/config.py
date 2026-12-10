@@ -77,7 +77,8 @@ def save_settings(conn: sqlite3.Connection, s: Settings) -> None:
 
 def save_settings_keys(conn: sqlite3.Connection, s: Settings, keys: Iterable[str]) -> None:
     """Write only ``keys`` (one transaction), so a setting changed elsewhere meanwhile is not
-    overwritten with a stale value. An unknown key raises ValueError before anything is written."""
+    overwritten with a stale value. An unknown key raises ValueError before anything is written.
+    Commits (``with conn``): never call it inside an open transaction such as adopt's."""
     keys = list(dict.fromkeys(keys))
     known = {f.name for f in dataclasses.fields(s)}
     unknown = [k for k in keys if k not in known]

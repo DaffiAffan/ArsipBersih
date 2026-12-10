@@ -90,7 +90,7 @@ def adopt(conn: sqlite3.Connection, root: Path, head: str,
     Pinned units keep their label (ai_flags_for), so only untouched units can move."""
     head = canonical_head_name(head)
     relabel_all(conn, root, load_settings(conn), head)
-    if conn.in_transaction:  # relabel_all may leave one open; BEGIN inside it would raise
+    if conn.in_transaction:  # commit one the caller left open; BEGIN inside it would raise
         conn.commit()
     conn.execute("begin immediate")
     try:

@@ -89,10 +89,10 @@ def test_put_settings_keeps_head_adopted_meanwhile(web, root, monkeypatch):
         return s
 
     monkeypatch.setattr("arsipbersih.web.routes.settings.load_settings", read_then_adopt)
-    assert web.put("/api/settings", json={"workers": 3}).status_code == 200
+    assert web.put("/api/settings", json={"workers": 4}).status_code == 200
     monkeypatch.undo()
     s = web.get("/api/settings").json()
-    assert s["workers"] == 3 and s["ai_head"] == "trained-v9"
+    assert s["workers"] == 4 and s["ai_head"] == "trained-v9"
 
 
 def test_save_settings_keys_rejects_unknown_key(root):

@@ -110,7 +110,7 @@ def put_settings(changes: dict, conn: sqlite3.Connection = Depends(get_conn)):
     changed = {k for k, v in cleaned.items() if getattr(current, k) != v}
     new = replace(current, **cleaned)
     save_settings_keys(conn, new, changed)
-    out = _payload(new)
+    out = _payload(load_settings(conn))  # re-read: an adoption may have changed ai_head meanwhile
     out["rescan_needed"] = bool(changed - {"workers"})
     return out
 
