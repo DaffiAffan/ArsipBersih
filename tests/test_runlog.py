@@ -78,3 +78,14 @@ def test_format_run():
     assert format_run(rec) == "Scan took 1h 02m 03s; slowest stage: visual (40m 00s); peak RAM: 1.5 GB"
     assert format_run(_rec(3723, rec.stages, None)).endswith("peak RAM: unknown")
     assert format_run(_rec(725, rec.stages, None)).startswith("Scan took 12m 05s;")
+
+
+def test_sampler_thread_stops_after_finish(tmp_path):
+    import threading
+
+    run = ScanRun(tmp_path, 1, sample_s=0.01, memory=lambda: MB)
+    run.start()
+    names = [t for t in threading.enumerate() if t.name == "scan-run-sampler"]
+    assert names
+    run.finish("completed")
+    assert not any(t.is_alive() for t in names)

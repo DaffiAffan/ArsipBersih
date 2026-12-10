@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import threading
 
 from conftest import requires_exiftool
@@ -145,3 +146,13 @@ def test_report_check_hashes_changed_exits_1(root, mini_collection):
     res = runner.invoke(app, ["report", str(root), "--check-hashes", "all"])
     assert res.exit_code == 1
     assert "changed: " in res.stdout
+
+
+@requires_exiftool
+def test_report_check_hashes_prints_note_when_skipped(root, mini_collection):
+    runner.invoke(app, ["scan", str(root)])
+    res = runner.invoke(app, ["report", str(root), "--check-hashes", "all"])
+    m = re.search(r"Hash check: \w+ \(checked \d+, skipped (\d+)\)", res.stdout)
+    assert m
+    if int(m.group(1)) > 0:
+        assert f"Note: {m.group(1)} files have no stored hash" in res.stdout

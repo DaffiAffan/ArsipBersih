@@ -128,7 +128,7 @@ def test_scan_error_logs_error_and_reraises(root, mini_collection, monkeypatch):
         raise RuntimeError("boom")
 
     monkeypatch.setattr(pipeline, "run_grouping", boom)
-    with pytest.raises(RuntimeError):
+    with pytest.raises(RuntimeError, match="boom"):
         run_scan(root)
     end = _last_end(root)
     assert end["outcome"] == "error" and "boom" in end["error"]

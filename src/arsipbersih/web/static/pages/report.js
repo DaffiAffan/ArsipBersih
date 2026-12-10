@@ -19,7 +19,7 @@ const DEVICE_COLUMNS = [
 ];
 
 function devicesSection(devices) {
-  if (!devices || !devices.length) return null;
+  if (!devices || !devices.length) return document.createDocumentFragment();
   return el("section", {}, el("h2", {}, "Per perangkat"),
     el("table", { class: "table report-table" },
       el("thead", {}, el("tr", {}, DEVICE_COLUMNS.map(([name, key]) => el("th", { class: key ? "num" : "" }, name)))),

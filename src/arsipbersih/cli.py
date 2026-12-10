@@ -412,7 +412,7 @@ def report(
     root: Path = _root_arg(),
     check_hashes_arg: Optional[str] = typer.Option(
         None, "--check-hashes", metavar="N|all",
-        help="Re-hash N random media files (or 'all') and compare with the database.",
+        help="Re-hash N random media files (or 'all') that have a stored hash and compare with the database.",
     ),
 ) -> None:
     """Show collection totals and verify the database against the disk."""
@@ -430,20 +430,9 @@ def report(
     try:
         r = build_report(conn, root)
         v = verify(conn, root)
-        hc = None
-        if check_hashes_arg is not None:
-            last = [-1.0]
-
-            def hash_progress(done: int, total: int) -> None:
-                now = time.monotonic()
-                if done < total and now - last[0] < 0.5:
-                    return
-                last[0] = now
-                typer.echo(f"[hash-check] {done}/{total}")
-
-            hc = check_hashes(conn, root, sample, progress=hash_progress)
-    finally:
+    except BaseException:
         conn.close()
+        raise
     typer.echo(f"Total media: {r.total_media}")
     for loc, n in sorted(r.by_location.items()):
         typer.echo(f"  {loc}: {n}")
@@ -479,14 +468,37 @@ def report(
         typer.echo(f"  missing: {p}")
     for p in v.unexpected:
         typer.echo(f"  unexpected: {p}")
+    hc = None
+    hash_stopped = False
+    if check_hashes_arg is not None:
+        last = [-1.0]
+
+        def hash_progress(done: int, total: int) -> None:
+            now = time.monotonic()
+            if done < total and now - last[0] < 0.5:
+                return
+            last[0] = now
+            typer.echo(f"[hash-check] {done}/{total}")
+
+        try:
+            hc = check_hashes(conn, root, sample, progress=hash_progress)
+        except KeyboardInterrupt:
+            hash_stopped = True
+            typer.echo("Hash check: stopped")
+    conn.close()
     if hc is not None:
         state = "OK" if hc.ok else "FAILED"
         typer.echo(f"Hash check: {state} (checked {hc.checked}, skipped {hc.skipped})")
+        if hc.skipped:
+            typer.echo(
+                f"Note: {hc.skipped} files have no stored hash (only files whose size matches"
+                " another file are hashed during scan) and were not checked."
+            )
         for p in hc.changed:
             typer.echo(f"  changed: {p}")
         for p in hc.unreadable:
             typer.echo(f"  unreadable: {p}")
-    if not v.ok or (hc is not None and not hc.ok):
+    if not v.ok or hash_stopped or (hc is not None and not hc.ok):
         raise typer.Exit(1)
 
 

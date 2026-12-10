@@ -136,7 +136,7 @@ def device_rows(conn: sqlite3.Connection) -> list[DeviceRow]:
 
     for r in conn.execute(
         "select f.source_label lbl, u.location loc, count(*) n from files f"
-        " join units u on u.id = f.unit_id"
+        " left join units u on u.id = f.unit_id"
         f" where f.purged = 0 and f.missing = 0 and f.kind in {_MEDIA_KINDS} group by 1, 2"
     ):
         d = row(r["lbl"])

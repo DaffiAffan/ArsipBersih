@@ -166,7 +166,7 @@ class ScanRun:
             "event": "end", "run_id": rec.run_id, "ended_at": rec.ended_at,
             "outcome": rec.outcome, "error": rec.error, "total_s": round(rec.total_s, 2),
             "peak_rss_mb": round(peak / _MB, 1) if peak is not None else None,
-            "stages": [{"name": s.name, "seconds": s.seconds, "items": s.items} for s in stages],
+            "stages": [{"name": s.name, "seconds": round(s.seconds, 2), "items": s.items} for s in stages],
         })
         return rec
 

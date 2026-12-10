@@ -148,12 +148,27 @@ def test_check_hashes_sample_size(root, mini_collection):
 @requires_exiftool
 def test_check_hashes_skips_unhashed(root, mini_collection):
     conn = _scanned(root)
+    base = check_hashes(conn, root, None)
     target = _candidates(conn)[0]
     conn.execute("update files set hash_status = NULL, sha256 = NULL where id = ?", (target["id"],))
     conn.commit()
     _corrupt(root, target["rel_path"])
     res = check_hashes(conn, root, None)
-    assert res.skipped == 1 and target["rel_path"] not in res.changed
+    assert res.skipped == base.skipped + 1 and res.checked == base.checked - 1
+    assert target["rel_path"] not in res.changed
+
+
+@requires_exiftool
+def test_check_hashes_ignores_missing_and_purged(root, mini_collection):
+    conn = _scanned(root)
+    base = check_hashes(conn, root, None)
+    a, b = _candidates(conn)[:2]
+    (root / a["rel_path"]).unlink()
+    conn.execute("update files set missing = 1 where id = ?", (a["id"],))
+    conn.execute("update files set purged = 1 where id = ?", (b["id"],))
+    conn.commit()
+    res = check_hashes(conn, root, None)
+    assert res.checked == base.checked - 2 and res.unreadable == []
 
 
 @requires_exiftool

@@ -122,7 +122,7 @@ def _reporter(stage: str, progress: Callable[[Progress], None] | None):
     return cb
 
 
-def _scan_stages(conn, root: Path, settings, summary: ScanSummary, begin, stopped, stop) -> ScanSummary:
+def _scan_stages(conn, root: Path, settings, summary: ScanSummary, begin, stopped, stop) -> None:
     """Run every scan stage in order; returns early (summary.stopped set) on a pause."""
     journal_errors: list[str] = []
     reconcile(conn, root, journal_errors)  # settle any interrupted batch first
@@ -132,16 +132,16 @@ def _scan_stages(conn, root: Path, settings, summary: ScanSummary, begin, stoppe
     summary.inventory = run_inventory(conn, root)
     summary.warnings.extend(_inventory_warnings(summary.inventory))
     if stopped():
-        return summary
+        return
 
     begin("pairing")
     build_units(conn)
     if stopped():
-        return summary
+        return
 
     run_hashing(conn, root, settings, begin("hash"), stop)
     if stopped():
-        return summary
+        return
 
     try:
         run_metadata(conn, root, settings, begin("metadata"), stop)
@@ -149,9 +149,9 @@ def _scan_stages(conn, root: Path, settings, summary: ScanSummary, begin, stoppe
         # Unread files stay NULL; pausing keeps tidy from running on missing dates.
         summary.warnings.append(f"ExifTool stopped working ({e}); run scan again")
         summary.stopped = True
-        return summary
+        return
     if stopped():
-        return summary
+        return
     confirm_live_photos(conn, settings)
 
     # One encoder for the whole scan; None when the model is missing or will not load.
@@ -173,7 +173,7 @@ def _scan_stages(conn, root: Path, settings, summary: ScanSummary, begin, stoppe
     if collector is not None and collector.error:
         summary.warnings.append(f"Model AI gagal menghitung embedding ({collector.error})")
     if stopped():
-        return summary
+        return
 
     ai_progress = begin("ai")
     if encoder is None:
@@ -183,28 +183,28 @@ def _scan_stages(conn, root: Path, settings, summary: ScanSummary, begin, stoppe
                              encoder_factory=lambda *a, **k: encoder)
         summary.warnings.extend(ai.warnings)
     if stopped():
-        return summary
+        return
 
     begin("grouping")
     run_grouping(conn, settings, root)
     if stopped():
-        return summary
+        return
 
     begin("classify")
     summary.categories = run_classify(conn, settings)
     if stopped():
-        return summary
+        return
 
     begin("events")
     summary.events = run_events(conn, settings)
     if stopped():
-        return summary
+        return
 
     begin("dates")
     summary.dates = run_dates(conn, settings)
     summary.warnings.extend(summary.dates.clock_warnings)
     if stopped():
-        return summary
+        return
 
     begin("plan")
     compute_plans(conn)
@@ -214,7 +214,7 @@ def _scan_stages(conn, root: Path, settings, summary: ScanSummary, begin, stoppe
             " on conflict(key) do update set value = excluded.value",
             (SCAN_DONE_KEY, json.dumps(datetime.now().isoformat(timespec="seconds"))),
         )
-    return summary
+    return
 
 
 def run_scan(
@@ -262,8 +262,11 @@ def run_scan(
         except Exception as e:
             run.finish("error", f"{type(e).__name__}: {e}")
             raise
-        summary.run = run.finish("paused" if summary.stopped else "completed")
-        return summary
+        else:
+            summary.run = run.finish("paused" if summary.stopped else "completed")
+            return summary
+        finally:
+            run.finish("error", "aborted")  # no-op when already finished; stops the sampler
     finally:
         conn.close()
 
