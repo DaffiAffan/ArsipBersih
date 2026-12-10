@@ -33,6 +33,7 @@ from .ai.model import ModelSetupError, model_status, setup_models
 from .pipeline import Progress, ScanIncomplete, SCAN_DONE_KEY, rapikan
 from .planner import REDATED_REASON, compute_plans
 from .report import build_report, verify
+from .runlog import format_run
 from .tools import check_tools
 
 app = typer.Typer(
@@ -243,6 +244,8 @@ def _scan(root: Path, workers: Optional[int]) -> None:
         typer.echo("Warnings:")
         for w in summary.warnings:
             typer.echo(f"  {w}")
+    if summary.run is not None:
+        typer.echo(format_run(summary.run))
     if summary.stopped:
         typer.echo(PAUSED)
         return

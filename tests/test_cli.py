@@ -114,3 +114,10 @@ def test_run_scan_raises_without_sumber(tmp_path):
 
     with pytest.raises(SourceMissing):
         run_scan(tmp_path)
+
+
+@requires_exiftool
+def test_cli_scan_prints_run_summary(root, mini_collection):
+    res = runner.invoke(app, ["scan", str(root)])
+    assert res.exit_code == 0
+    assert "Scan took " in res.stdout and "peak RAM:" in res.stdout

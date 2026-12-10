@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import json
 import threading
 
+import pytest
 from conftest import requires_exiftool
 
+from arsipbersih import pipeline
 from arsipbersih.calibrate import suggest_blur_threshold
 from arsipbersih.db import open_db
-from arsipbersih.pipeline import rapikan, run_scan
+from arsipbersih.pipeline import STAGES, rapikan, run_scan
 from arsipbersih.report import build_report, verify
 
 
@@ -93,3 +96,50 @@ def test_stage_order_puts_video_and_ai_after_visual():
 
     assert STAGES == ("inventory", "pairing", "hash", "metadata", "visual", "video", "ai",
                       "grouping", "classify", "events", "dates", "plan")
+
+
+def _last_end(root):
+    path = root / ".arsipbersih" / "logs" / "scan-runs.jsonl"
+    lines = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    return [x for x in lines if x["event"] == "end"][-1]
+
+
+@requires_exiftool
+def test_scan_writes_run_log(root, mini_collection):
+    s = run_scan(root)
+    assert s.run.outcome == "completed"
+    end = _last_end(root)
+    assert [st["name"] for st in end["stages"]] == list(STAGES)
+    assert next(st for st in end["stages"] if st["name"] == "hash")["items"] > 0
+    assert end["peak_rss_mb"] > 0
+
+
+def test_paused_scan_logs_paused(root, mini_collection):
+    stop = threading.Event()
+    stop.set()
+    s = run_scan(root, stop=stop)
+    assert s.run.outcome == "paused"
+    assert _last_end(root)["outcome"] == "paused"
+
+
+@requires_exiftool
+def test_scan_error_logs_error_and_reraises(root, mini_collection, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(pipeline, "run_grouping", boom)
+    with pytest.raises(RuntimeError):
+        run_scan(root)
+    end = _last_end(root)
+    assert end["outcome"] == "error" and "boom" in end["error"]
+
+
+@requires_exiftool
+def test_scan_keyboard_interrupt_logs_interrupted(root, mini_collection, monkeypatch):
+    def interrupt(*a, **k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(pipeline, "run_grouping", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        run_scan(root)
+    assert _last_end(root)["outcome"] == "interrupted"

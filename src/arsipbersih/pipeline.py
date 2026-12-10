@@ -36,6 +36,7 @@ from .mover import (
 )
 from .pairing import build_units, confirm_live_photos
 from .planner import compute_plans, plan_rapikan
+from .runlog import RunRecord, ScanRun
 from .tools import ToolStatus, check_tools
 from .videostage import VideoBackfillResult, run_video_backfill
 from .visual import run_visual
@@ -79,6 +80,7 @@ class ScanSummary:
     tool_status: ToolStatus
     warnings: list[str] = field(default_factory=list)
     dates: DatesResult | None = None
+    run: RunRecord | None = None
 
 
 def _backfill_warnings(vb: VideoBackfillResult) -> list[str]:
@@ -120,6 +122,101 @@ def _reporter(stage: str, progress: Callable[[Progress], None] | None):
     return cb
 
 
+def _scan_stages(conn, root: Path, settings, summary: ScanSummary, begin, stopped, stop) -> ScanSummary:
+    """Run every scan stage in order; returns early (summary.stopped set) on a pause."""
+    journal_errors: list[str] = []
+    reconcile(conn, root, journal_errors)  # settle any interrupted batch first
+    summary.warnings.extend(f"journal: {e}" for e in journal_errors)
+
+    begin("inventory")
+    summary.inventory = run_inventory(conn, root)
+    summary.warnings.extend(_inventory_warnings(summary.inventory))
+    if stopped():
+        return summary
+
+    begin("pairing")
+    build_units(conn)
+    if stopped():
+        return summary
+
+    run_hashing(conn, root, settings, begin("hash"), stop)
+    if stopped():
+        return summary
+
+    try:
+        run_metadata(conn, root, settings, begin("metadata"), stop)
+    except ExifToolUnavailable as e:
+        # Unread files stay NULL; pausing keeps tidy from running on missing dates.
+        summary.warnings.append(f"ExifTool stopped working ({e}); run scan again")
+        summary.stopped = True
+        return summary
+    if stopped():
+        return summary
+    confirm_live_photos(conn, settings)
+
+    # One encoder for the whole scan; None when the model is missing or will not load.
+    encoder, ai_warning = ai_stage.load_encoder(settings)
+    collector = (
+        ai_stage.AiCollector(encoder, conn, ai_stage.MODEL_NAME, batch=settings.ai_batch)
+        if encoder is not None else None
+    )
+    try:
+        run_visual(conn, root, settings, begin("visual"), stop,
+                   ai_sink=collector.add if collector is not None else None)
+        if not stopped():
+            vb = run_video_backfill(conn, root, settings, begin("video"), stop,
+                                    ai_sink=collector.add_many if collector is not None else None)
+            summary.warnings.extend(_backfill_warnings(vb))
+    finally:
+        if collector is not None:
+            collector.flush()  # also on pause: crops already decoded are not lost
+    if collector is not None and collector.error:
+        summary.warnings.append(f"Model AI gagal menghitung embedding ({collector.error})")
+    if stopped():
+        return summary
+
+    ai_progress = begin("ai")
+    if encoder is None:
+        summary.warnings.append(ai_warning)  # the scan still finishes without AI labels
+    else:
+        ai = ai_stage.run_ai(conn, root, settings, ai_progress, stop,
+                             encoder_factory=lambda *a, **k: encoder)
+        summary.warnings.extend(ai.warnings)
+    if stopped():
+        return summary
+
+    begin("grouping")
+    run_grouping(conn, settings, root)
+    if stopped():
+        return summary
+
+    begin("classify")
+    summary.categories = run_classify(conn, settings)
+    if stopped():
+        return summary
+
+    begin("events")
+    summary.events = run_events(conn, settings)
+    if stopped():
+        return summary
+
+    begin("dates")
+    summary.dates = run_dates(conn, settings)
+    summary.warnings.extend(summary.dates.clock_warnings)
+    if stopped():
+        return summary
+
+    begin("plan")
+    compute_plans(conn)
+    with conn:
+        conn.execute(
+            "insert into settings(key, value) values(?, ?)"
+            " on conflict(key) do update set value = excluded.value",
+            (SCAN_DONE_KEY, json.dumps(datetime.now().isoformat(timespec="seconds"))),
+        )
+    return summary
+
+
 def run_scan(
     root: Path,
     progress: Callable[[Progress], None] | None = None,
@@ -136,10 +233,20 @@ def run_scan(
             conn.execute("delete from settings where key = ?", (SCAN_DONE_KEY,))
         summary = ScanSummary(InventoryResult(), {}, [], False, check_tools())
 
+        run = ScanRun(root, settings.workers)
+        run.start()
+
         def begin(stage: str):
+            run.begin(stage)
             if progress is not None:
                 progress(Progress(stage, 0, 0, None))
-            return _reporter(stage, progress)
+            report = _reporter(stage, progress)
+
+            def counted(done: int, total: int) -> None:
+                run.count(stage, done, total)
+                report(done, total)
+
+            return counted
 
         def stopped() -> bool:
             if stop is not None and stop.is_set():
@@ -147,96 +254,15 @@ def run_scan(
                 return True
             return False
 
-        journal_errors: list[str] = []
-        reconcile(conn, root, journal_errors)  # settle any interrupted batch first
-        summary.warnings.extend(f"journal: {e}" for e in journal_errors)
-
-        begin("inventory")
-        summary.inventory = run_inventory(conn, root)
-        summary.warnings.extend(_inventory_warnings(summary.inventory))
-        if stopped():
-            return summary
-
-        begin("pairing")
-        build_units(conn)
-        if stopped():
-            return summary
-
-        run_hashing(conn, root, settings, begin("hash"), stop)
-        if stopped():
-            return summary
-
         try:
-            run_metadata(conn, root, settings, begin("metadata"), stop)
-        except ExifToolUnavailable as e:
-            # Unread files stay NULL; pausing keeps tidy from running on missing dates.
-            summary.warnings.append(f"ExifTool stopped working ({e}); run scan again")
-            summary.stopped = True
-            return summary
-        if stopped():
-            return summary
-        confirm_live_photos(conn, settings)
-
-        # One encoder for the whole scan; None when the model is missing or will not load.
-        encoder, ai_warning = ai_stage.load_encoder(settings)
-        collector = (
-            ai_stage.AiCollector(encoder, conn, ai_stage.MODEL_NAME, batch=settings.ai_batch)
-            if encoder is not None else None
-        )
-        try:
-            run_visual(conn, root, settings, begin("visual"), stop,
-                       ai_sink=collector.add if collector is not None else None)
-            if not stopped():
-                vb = run_video_backfill(conn, root, settings, begin("video"), stop,
-                                        ai_sink=collector.add_many if collector is not None else None)
-                summary.warnings.extend(_backfill_warnings(vb))
-        finally:
-            if collector is not None:
-                collector.flush()  # also on pause: crops already decoded are not lost
-        if collector is not None and collector.error:
-            summary.warnings.append(f"Model AI gagal menghitung embedding ({collector.error})")
-        if stopped():
-            return summary
-
-        ai_progress = begin("ai")
-        if encoder is None:
-            summary.warnings.append(ai_warning)  # the scan still finishes without AI labels
-        else:
-            ai = ai_stage.run_ai(conn, root, settings, ai_progress, stop,
-                                 encoder_factory=lambda *a, **k: encoder)
-            summary.warnings.extend(ai.warnings)
-        if stopped():
-            return summary
-
-        begin("grouping")
-        run_grouping(conn, settings, root)
-        if stopped():
-            return summary
-
-        begin("classify")
-        summary.categories = run_classify(conn, settings)
-        if stopped():
-            return summary
-
-        begin("events")
-        summary.events = run_events(conn, settings)
-        if stopped():
-            return summary
-
-        begin("dates")
-        summary.dates = run_dates(conn, settings)
-        summary.warnings.extend(summary.dates.clock_warnings)
-        if stopped():
-            return summary
-
-        begin("plan")
-        compute_plans(conn)
-        with conn:
-            conn.execute(
-                "insert into settings(key, value) values(?, ?)"
-                " on conflict(key) do update set value = excluded.value",
-                (SCAN_DONE_KEY, json.dumps(datetime.now().isoformat(timespec="seconds"))),
-            )
+            _scan_stages(conn, root, settings, summary, begin, stopped, stop)
+        except KeyboardInterrupt:
+            run.finish("interrupted")
+            raise
+        except Exception as e:
+            run.finish("error", f"{type(e).__name__}: {e}")
+            raise
+        summary.run = run.finish("paused" if summary.stopped else "completed")
         return summary
     finally:
         conn.close()
