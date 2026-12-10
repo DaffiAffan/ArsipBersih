@@ -129,3 +129,19 @@ def test_report_prints_devices(root, mini_collection):
     res = runner.invoke(app, ["report", str(root)])
     assert "By device:" in res.stdout
     assert "  HP-A: " in res.stdout and "  HP-B: " in res.stdout
+
+
+def test_report_check_hashes_rejects_bad_value(root, mini_collection):
+    res = runner.invoke(app, ["report", str(root), "--check-hashes", "abc"])
+    assert res.exit_code == 2
+
+
+@requires_exiftool
+def test_report_check_hashes_changed_exits_1(root, mini_collection):
+    runner.invoke(app, ["scan", str(root)])
+    victim = root / "Sumber/HP-A/DCIM/Camera/IMG_20230601_100000.jpg"
+    with open(victim, "ab") as f:
+        f.write(b"x")
+    res = runner.invoke(app, ["report", str(root), "--check-hashes", "all"])
+    assert res.exit_code == 1
+    assert "changed: " in res.stdout

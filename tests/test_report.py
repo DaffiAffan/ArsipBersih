@@ -1,7 +1,14 @@
 from __future__ import annotations
 
+import random
+
+from conftest import requires_exiftool
+
 from arsipbersih.dating.store import set_override
-from arsipbersih.report import build_report, device_rows
+from arsipbersih import report as report_mod
+from arsipbersih.db import open_db
+from arsipbersih.pipeline import run_scan
+from arsipbersih.report import build_report, check_hashes, device_rows
 
 
 def _uid(conn, name):
@@ -96,3 +103,92 @@ def test_device_rows_counts_rediscarded(conn_with):
         dict(name="n.jpg", path="Sumber/HP-2/DCIM", src="HP-2"),
     ])
     assert _dev(device_rows(conn), "HP-2").rediscarded == 1
+
+
+def _scanned(root):
+    run_scan(root)
+    return open_db(root)
+
+
+def _candidates(conn):
+    return conn.execute(
+        "select id, rel_path from files where purged=0 and missing=0 and sha256 is not null"
+        " and kind in ('photo','raw','video','gopro_aux','sidecar') order by rel_path"
+    ).fetchall()
+
+
+def _corrupt(root, rel):
+    with open(root / rel, "ab") as f:
+        f.write(b"x")
+
+
+@requires_exiftool
+def test_check_hashes_all_ok(root, mini_collection):
+    conn = _scanned(root)
+    res = check_hashes(conn, root, None)
+    assert res.ok and res.checked == len(_candidates(conn)) and res.checked > 0
+
+
+@requires_exiftool
+def test_check_hashes_detects_changed_file(root, mini_collection):
+    conn = _scanned(root)
+    rel = _candidates(conn)[0]["rel_path"]
+    _corrupt(root, rel)
+    res = check_hashes(conn, root, None)
+    assert res.changed == [rel] and not res.ok
+
+
+@requires_exiftool
+def test_check_hashes_sample_size(root, mini_collection):
+    conn = _scanned(root)
+    res = check_hashes(conn, root, 2, rng=random.Random(1))
+    assert res.checked == 2
+
+
+@requires_exiftool
+def test_check_hashes_skips_unhashed(root, mini_collection):
+    conn = _scanned(root)
+    target = _candidates(conn)[0]
+    conn.execute("update files set hash_status = NULL, sha256 = NULL where id = ?", (target["id"],))
+    conn.commit()
+    _corrupt(root, target["rel_path"])
+    res = check_hashes(conn, root, None)
+    assert res.skipped == 1 and target["rel_path"] not in res.changed
+
+
+@requires_exiftool
+def test_check_hashes_skips_own_xmp(root, mini_collection):
+    conn = _scanned(root)
+    target = _candidates(conn)[0]
+    conn.execute(
+        "insert into xmp_writes(id, file_id, xmp_rel_path) values('x1', ?, ?)",
+        (target["id"], target["rel_path"]),
+    )
+    conn.commit()
+    _corrupt(root, target["rel_path"])
+    res = check_hashes(conn, root, None)
+    assert target["rel_path"] not in res.changed and res.ok
+
+
+@requires_exiftool
+def test_check_hashes_retries_moved_file(root, mini_collection, monkeypatch):
+    conn = _scanned(root)
+    target = _candidates(conn)[0]
+    old_rel = target["rel_path"]
+    new_rel = old_rel.rsplit("/", 1)[0] + "/moved_" + old_rel.rsplit("/", 1)[1]
+    real = report_mod.sha256_file
+    state = {"moved": False}
+
+    def flaky(path):
+        if not state["moved"] and str(path).replace("\\", "/").endswith(old_rel):
+            state["moved"] = True
+            (root / old_rel).rename(root / new_rel)
+            conn.execute("update files set rel_path = ? where id = ?", (new_rel, target["id"]))
+            conn.commit()
+            raise FileNotFoundError(old_rel)
+        return real(path)
+
+    monkeypatch.setattr(report_mod, "sha256_file", flaky)
+    res = check_hashes(conn, root, None)
+    assert state["moved"] and res.ok
+    assert res.checked == len(_candidates(conn))

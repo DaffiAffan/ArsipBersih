@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import random
 import sqlite3
+from collections.abc import Callable
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -11,6 +13,7 @@ from pathlib import Path
 from .dating.clock import device_warnings
 from .dating.infer import event_proposals
 from .dating.xmp import count_stale_own
+from .hashing import sha256_file
 from .formats import IGNORED_NAMES, SKIP_DIRS, Kind, detect_kind
 from .layout import ARCHIVE_DIR, REVIEW_DIR, SOURCE_DIR, STATE_DIR, TRASH_DIR, long_path
 from .planner import _archived_month
@@ -234,3 +237,66 @@ def verify(conn: sqlite3.Connection, root: Path) -> VerifyResult:
         missing=missing,
         unexpected=unexpected,
     )
+
+
+@dataclass
+class HashCheck:
+    checked: int
+    changed: list[str]
+    unreadable: list[str]
+    skipped: int
+
+    @property
+    def ok(self) -> bool:
+        return not self.changed and not self.unreadable
+
+
+def check_hashes(
+    conn: sqlite3.Connection,
+    root: Path,
+    sample: int | None,
+    *,
+    rng: random.Random | None = None,
+    progress: Callable[[int, int], None] | None = None,
+) -> HashCheck:
+    """Re-hash media files and compare with the stored sha256 (read-only).
+
+    ArsipBersih's own .xmp sidecars are excluded: they are rewritten on purpose.
+    `sample=None` checks every file; a number checks that many chosen at random.
+    """
+    root = Path(root)
+    rows = conn.execute(
+        "select id, rel_path, sha256, hash_status from files"
+        f" where purged = 0 and missing = 0 and kind in {_MEDIA_KINDS}"
+        " and id not in (select file_id from xmp_writes)"
+    ).fetchall()
+    ready = [r for r in rows if r["hash_status"] == "done" and r["sha256"] is not None]
+    skipped = len(rows) - len(ready)
+    if sample is not None:
+        ready = (rng or random.Random()).sample(ready, min(sample, len(ready)))
+    changed: list[str] = []
+    unreadable: list[str] = []
+    checked = 0
+    total = len(ready)
+    for i, r in enumerate(ready, 1):
+        rel = r["rel_path"]
+        digest = None
+        try:
+            try:
+                digest = sha256_file(root / rel)
+            except FileNotFoundError:
+                # A concurrent move may have renamed the file: look the path up again once.
+                now = conn.execute("select rel_path from files where id = ?", (r["id"],)).fetchone()
+                if now is None or now["rel_path"] == rel:
+                    raise
+                rel = now["rel_path"]
+                digest = sha256_file(root / rel)
+        except OSError as e:
+            unreadable.append(f"{rel}: {type(e).__name__}: {e}")
+        if digest is not None:
+            checked += 1
+            if digest != r["sha256"]:
+                changed.append(rel)
+        if progress is not None:
+            progress(i, total)
+    return HashCheck(checked, changed, unreadable, skipped)

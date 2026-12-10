@@ -32,7 +32,7 @@ from . import pipeline
 from .ai.model import ModelSetupError, model_status, setup_models
 from .pipeline import Progress, ScanIncomplete, SCAN_DONE_KEY, rapikan
 from .planner import REDATED_REASON, compute_plans
-from .report import build_report, verify
+from .report import build_report, check_hashes, verify
 from .runlog import format_run
 from .tools import check_tools
 
@@ -408,12 +408,40 @@ def _undo(root: Path, batch: Optional[str], all_: bool) -> None:
 
 
 @app.command()
-def report(root: Path = _root_arg()) -> None:
+def report(
+    root: Path = _root_arg(),
+    check_hashes_arg: Optional[str] = typer.Option(
+        None, "--check-hashes", metavar="N|all",
+        help="Re-hash N random media files (or 'all') and compare with the database.",
+    ),
+) -> None:
     """Show collection totals and verify the database against the disk."""
+    sample: int | None = None
+    if check_hashes_arg is not None:
+        if check_hashes_arg.strip().lower() != "all":
+            try:
+                sample = int(check_hashes_arg)
+            except ValueError:
+                sample = 0
+            if sample <= 0:
+                typer.echo("Error: --check-hashes expects a positive number or 'all'.", err=True)
+                raise typer.Exit(2)
     conn = open_db(root)
     try:
         r = build_report(conn, root)
         v = verify(conn, root)
+        hc = None
+        if check_hashes_arg is not None:
+            last = [-1.0]
+
+            def hash_progress(done: int, total: int) -> None:
+                now = time.monotonic()
+                if done < total and now - last[0] < 0.5:
+                    return
+                last[0] = now
+                typer.echo(f"[hash-check] {done}/{total}")
+
+            hc = check_hashes(conn, root, sample, progress=hash_progress)
     finally:
         conn.close()
     typer.echo(f"Total media: {r.total_media}")
@@ -451,7 +479,14 @@ def report(root: Path = _root_arg()) -> None:
         typer.echo(f"  missing: {p}")
     for p in v.unexpected:
         typer.echo(f"  unexpected: {p}")
-    if not v.ok:
+    if hc is not None:
+        state = "OK" if hc.ok else "FAILED"
+        typer.echo(f"Hash check: {state} (checked {hc.checked}, skipped {hc.skipped})")
+        for p in hc.changed:
+            typer.echo(f"  changed: {p}")
+        for p in hc.unreadable:
+            typer.echo(f"  unreadable: {p}")
+    if not v.ok or (hc is not None and not hc.ok):
         raise typer.Exit(1)
 
 
