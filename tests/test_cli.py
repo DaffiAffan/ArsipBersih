@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 import threading
 
 from conftest import requires_exiftool
@@ -114,3 +115,56 @@ def test_run_scan_raises_without_sumber(tmp_path):
 
     with pytest.raises(SourceMissing):
         run_scan(tmp_path)
+
+
+@requires_exiftool
+def test_cli_scan_prints_run_summary(root, mini_collection):
+    res = runner.invoke(app, ["scan", str(root)])
+    assert res.exit_code == 0
+    assert "Scan took " in res.stdout and "peak RAM:" in res.stdout
+
+
+@requires_exiftool
+def test_report_prints_devices(root, mini_collection):
+    runner.invoke(app, ["scan", str(root)])
+    res = runner.invoke(app, ["report", str(root)])
+    assert "By device:" in res.stdout
+    assert "  HP-A: " in res.stdout and "  HP-B: " in res.stdout
+
+
+def test_report_check_hashes_rejects_bad_value(root, mini_collection):
+    res = runner.invoke(app, ["report", str(root), "--check-hashes", "abc"])
+    assert res.exit_code == 2
+
+
+@requires_exiftool
+def test_report_check_hashes_changed_exits_1(root, mini_collection):
+    runner.invoke(app, ["scan", str(root)])
+    victim = root / "Sumber/HP-A/DCIM/Camera/IMG_20230601_100000.jpg"
+    with open(victim, "ab") as f:
+        f.write(b"x")
+    res = runner.invoke(app, ["report", str(root), "--check-hashes", "all"])
+    assert res.exit_code == 1
+    assert "changed: " in res.stdout
+
+
+@requires_exiftool
+def test_report_check_hashes_prints_note_when_skipped(root, mini_collection):
+    from arsipbersih.db import open_db
+
+    runner.invoke(app, ["scan", str(root)])
+    clean = runner.invoke(app, ["report", str(root), "--check-hashes", "all"])
+    assert "skipped 0)" in clean.stdout and "Note:" not in clean.stdout
+    conn = open_db(root)
+    conn.execute(
+        "update files set sha256 = NULL, hash_status = NULL"
+        " where id = (select id from files where kind = 'photo' order by id limit 1)"
+    )
+    conn.commit()
+    conn.close()
+    res = runner.invoke(app, ["report", str(root), "--check-hashes", "all"])
+    assert re.search(r"Hash check: OK \(checked \d+, skipped 1\)", res.stdout)
+    assert (
+        "Note: 1 files have no stored hash (scan not finished, or the file could not be read)"
+        in res.stdout
+    )

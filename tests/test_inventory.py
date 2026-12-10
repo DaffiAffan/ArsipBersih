@@ -105,6 +105,53 @@ def test_files_gone_since_last_scan_are_warned(root, make_image):
     assert "gone: Sumber/HP/DCIM/IMG_1.jpg" in warnings
 
 
+def _append_byte(p):
+    with open(p, "ab") as f:  # test fixture file, not owner media
+        f.write(b"\0")
+
+
+def test_changed_archive_file_is_reported(root, make_image):
+    from arsipbersih.pipeline import _inventory_warnings
+
+    kept = make_image(root / "Arsip/2023/2023-06/IMG_1.jpg")
+    make_image(root / "Sumber/HP/IMG_2.jpg", seed=1)
+    conn = open_db(root)
+    run_inventory(conn, root)
+    _append_byte(kept)
+    _append_byte(root / "Sumber/HP/IMG_2.jpg")  # a changed source file is normal: no warning
+    r = run_inventory(conn, root)
+    assert (r.changed_kept, r.changed_kept_paths) == (1, ["Arsip/2023/2023-06/IMG_1.jpg"])
+    warnings = _inventory_warnings(r)
+    assert "1 files in Arsip/_review changed since the last scan (they should never change)" in warnings
+    assert "changed: Arsip/2023/2023-06/IMG_1.jpg" in warnings
+
+
+def test_changed_archive_file_is_reported_even_if_no_longer_media(root, make_image):
+    p = make_image(root / "Arsip/2023/2023-06/IMG_1", fmt="JPEG")  # media by magic bytes only
+    conn = open_db(root)
+    run_inventory(conn, root)
+    assert conn.execute("select kind from files").fetchone()[0] == "photo"
+    p.write_text("not an image any more")
+    r = run_inventory(conn, root)
+    assert (r.changed_kept, r.changed_kept_paths) == (1, ["Arsip/2023/2023-06/IMG_1"])
+
+
+def test_changed_review_file_is_reported_and_keeps_its_hash(root, make_image):
+    p = make_image(root / "Sumber/HP/IMG_1.jpg")
+    conn = open_db(root)
+    run_inventory(conn, root)
+    review = root / "_review/burem/IMG_1.jpg"
+    review.parent.mkdir(parents=True)
+    os.replace(p, review)  # what a move into _review does: same bytes, same mtime
+    conn.execute("update files set rel_path='_review/burem/IMG_1.jpg', sha256='old', hash_status='done'")
+    conn.commit()
+    assert run_inventory(conn, root).changed_kept == 0
+    _append_byte(review)
+    r = run_inventory(conn, root)
+    assert (r.changed_kept, r.changed_kept_paths) == (1, ["_review/burem/IMG_1.jpg"])
+    assert conn.execute("select sha256 from files").fetchone()[0] == "old"  # not re-baselined
+
+
 def test_changed_primary_file_drops_its_ai_embedding_and_error(root, make_image):
     import numpy as np
 

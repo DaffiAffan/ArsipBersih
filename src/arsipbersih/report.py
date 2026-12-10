@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import os
+import random
 import sqlite3
+from collections.abc import Callable
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -11,12 +13,28 @@ from pathlib import Path
 from .dating.clock import device_warnings
 from .dating.infer import event_proposals
 from .dating.xmp import count_stale_own
+from .hashing import sha256_file
 from .formats import IGNORED_NAMES, SKIP_DIRS, Kind, detect_kind
 from .layout import ARCHIVE_DIR, REVIEW_DIR, SOURCE_DIR, STATE_DIR, TRASH_DIR, long_path
 from .planner import _archived_month
 
 _MEDIA_KINDS = "('photo','raw','video','gopro_aux','sidecar')"
 _DUP = "('duplikat-persis','duplikat-versi')"
+
+
+NO_LABEL = "(tanpa label)"
+
+
+@dataclass
+class DeviceRow:
+    label: str
+    files: int = 0
+    source: int = 0
+    review: int = 0
+    archive: int = 0
+    trash: int = 0
+    dup_of_archive: int = 0  # source/review units that duplicate a unit kept in Arsip from another device
+    rediscarded: int = 0  # units in the pernah-dibuang category
 
 
 @dataclass
@@ -35,6 +53,7 @@ class Report:
     # (event folder, folder month, majority effective month) for archived event folders
     event_month_mismatch: list[tuple[str, str, str]] = field(default_factory=list)
     stale_xmp: int = 0  # archive units with an outdated own .xmp (camera date now, or no date)
+    devices: list[DeviceRow] = field(default_factory=list)
 
 
 @dataclass
@@ -107,6 +126,41 @@ def _event_month_mismatch(conn: sqlite3.Connection) -> list[tuple[str, str, str]
     return out
 
 
+def device_rows(conn: sqlite3.Connection) -> list[DeviceRow]:
+    """Per source device: media files by location, duplicates of Arsip, and re-discards."""
+    rows: dict[str, DeviceRow] = {}
+
+    def row(label: str | None) -> DeviceRow:
+        key = label if label is not None else NO_LABEL
+        return rows.setdefault(key, DeviceRow(key))
+
+    for r in conn.execute(
+        "select f.source_label lbl, u.location loc, count(*) n from files f"
+        " left join units u on u.id = f.unit_id"
+        f" where f.purged = 0 and f.missing = 0 and f.kind in {_MEDIA_KINDS} group by 1, 2"
+    ):
+        d = row(r["lbl"])
+        d.files += r["n"]
+        if r["loc"] in ("source", "review", "archive", "trash"):
+            setattr(d, r["loc"], getattr(d, r["loc"]) + r["n"])
+    for r in conn.execute(
+        "select pf.source_label lbl, count(distinct u.id) n from group_members gm"
+        " join groups g on g.id = gm.group_id"
+        " join units u on u.id = gm.unit_id join files pf on pf.id = u.primary_file_id"
+        " join units ku on ku.id = g.suggested_keep_unit_id join files kf on kf.id = ku.primary_file_id"
+        f" where g.kind in {_DUP} and gm.unit_id != g.suggested_keep_unit_id"
+        " and u.location in ('source', 'review') and ku.location = 'archive'"
+        " and kf.source_label is not pf.source_label group by 1"
+    ):
+        row(r["lbl"]).dup_of_archive = r["n"]
+    for r in conn.execute(
+        "select pf.source_label lbl, count(*) n from units u join files pf on pf.id = u.primary_file_id"
+        " where u.primary_category = 'pernah-dibuang' group by 1"
+    ):
+        row(r["lbl"]).rediscarded = r["n"]
+    return sorted(rows.values(), key=lambda d: d.label)
+
+
 def build_report(conn: sqlite3.Connection, root: Path) -> Report:
     root = Path(root)
     total = conn.execute(
@@ -156,6 +210,7 @@ def build_report(conn: sqlite3.Connection, root: Path) -> Report:
         date_proposals=len(event_proposals(conn)),
         event_month_mismatch=_event_month_mismatch(conn),
         stale_xmp=count_stale_own(conn),
+        devices=device_rows(conn),
     )
 
 
@@ -182,3 +237,66 @@ def verify(conn: sqlite3.Connection, root: Path) -> VerifyResult:
         missing=missing,
         unexpected=unexpected,
     )
+
+
+@dataclass
+class HashCheck:
+    checked: int
+    changed: list[str]
+    unreadable: list[str]
+    skipped: int
+
+    @property
+    def ok(self) -> bool:
+        return not self.changed and not self.unreadable
+
+
+def check_hashes(
+    conn: sqlite3.Connection,
+    root: Path,
+    sample: int | None,
+    *,
+    rng: random.Random | None = None,
+    progress: Callable[[int, int], None] | None = None,
+) -> HashCheck:
+    """Re-hash media files and compare with the stored sha256 (read-only).
+
+    ArsipBersih's own .xmp sidecars are excluded: they are rewritten on purpose.
+    `sample=None` checks every file; a number checks that many chosen at random.
+    """
+    root = Path(root)
+    rows = conn.execute(
+        "select id, rel_path, sha256, hash_status from files"
+        f" where purged = 0 and missing = 0 and kind in {_MEDIA_KINDS}"
+        " and id not in (select file_id from xmp_writes)"
+    ).fetchall()
+    ready = [r for r in rows if r["hash_status"] == "done" and r["sha256"] is not None]
+    skipped = len(rows) - len(ready)
+    if sample is not None:
+        ready = (rng or random.Random()).sample(ready, min(sample, len(ready)))
+    changed: list[str] = []
+    unreadable: list[str] = []
+    checked = 0
+    total = len(ready)
+    for i, r in enumerate(ready, 1):
+        rel = r["rel_path"]
+        digest = None
+        try:
+            try:
+                digest = sha256_file(root / rel)
+            except FileNotFoundError:
+                # A concurrent move may have renamed the file: look the path up again once.
+                now = conn.execute("select rel_path from files where id = ?", (r["id"],)).fetchone()
+                if now is None or now["rel_path"] == rel:
+                    raise
+                rel = now["rel_path"]
+                digest = sha256_file(root / rel)
+        except OSError as e:
+            unreadable.append(f"{rel}: {type(e).__name__}: {e}")
+        if digest is not None:
+            checked += 1
+            if digest != r["sha256"]:
+                changed.append(rel)
+        if progress is not None:
+            progress(i, total)
+    return HashCheck(checked, changed, unreadable, skipped)
