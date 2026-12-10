@@ -13,6 +13,20 @@ function table(title, rows) {
   return el("section", {}, el("h2", {}, title), el("table", { class: "table report-table" }, el("tbody", {}, rows)));
 }
 
+const DEVICE_COLUMNS = [
+  ["Perangkat", null], ["File", "files"], ["Sumber", "source"], ["Review", "review"], ["Arsip", "archive"],
+  ["Sampah", "trash"], ["Duplikat dari Arsip", "dup_of_archive"], ["Pernah dibuang", "rediscarded"],
+];
+
+function devicesSection(devices) {
+  if (!devices || !devices.length) return null;
+  return el("section", {}, el("h2", {}, "Per perangkat"),
+    el("table", { class: "table report-table" },
+      el("thead", {}, el("tr", {}, DEVICE_COLUMNS.map(([name, key]) => el("th", { class: key ? "num" : "" }, name)))),
+      el("tbody", {}, devices.map((d) => el("tr", {}, DEVICE_COLUMNS.map(([, key]) =>
+        key ? el("td", { class: "num" }, fmtNum(d[key])) : el("td", {}, d.label)))))));
+}
+
 async function load() {
   const r = await api("GET", "/api/report");
   const box = document.getElementById("report");
@@ -22,6 +36,7 @@ async function load() {
     el("div", { class: "report-grid" },
     table("Per lokasi", Object.entries(r.by_location).map(([k, v]) => row(LOCATIONS[k] || k, v))),
     table("Per kategori", Object.entries(r.by_category).map(([k, v]) => row(CATEGORY_LABELS[k] || k, v)))),
+    devicesSection(r.devices),
     table("Lainnya", [
       row("Dihemat dari duplikat", fmtBytes(r.bytes_saved_duplicates)),
       row("Ukuran Sampah", fmtBytes(r.bytes_in_trash)),

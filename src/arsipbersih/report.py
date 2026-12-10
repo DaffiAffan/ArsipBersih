@@ -19,6 +19,21 @@ _MEDIA_KINDS = "('photo','raw','video','gopro_aux','sidecar')"
 _DUP = "('duplikat-persis','duplikat-versi')"
 
 
+NO_LABEL = "(tanpa label)"
+
+
+@dataclass
+class DeviceRow:
+    label: str
+    files: int = 0
+    source: int = 0
+    review: int = 0
+    archive: int = 0
+    trash: int = 0
+    dup_of_archive: int = 0  # source/review units that duplicate a unit kept in Arsip from another device
+    rediscarded: int = 0  # units in the pernah-dibuang category
+
+
 @dataclass
 class Report:
     total_media: int
@@ -35,6 +50,7 @@ class Report:
     # (event folder, folder month, majority effective month) for archived event folders
     event_month_mismatch: list[tuple[str, str, str]] = field(default_factory=list)
     stale_xmp: int = 0  # archive units with an outdated own .xmp (camera date now, or no date)
+    devices: list[DeviceRow] = field(default_factory=list)
 
 
 @dataclass
@@ -107,6 +123,41 @@ def _event_month_mismatch(conn: sqlite3.Connection) -> list[tuple[str, str, str]
     return out
 
 
+def device_rows(conn: sqlite3.Connection) -> list[DeviceRow]:
+    """Per source device: media files by location, duplicates of Arsip, and re-discards."""
+    rows: dict[str, DeviceRow] = {}
+
+    def row(label: str | None) -> DeviceRow:
+        key = label if label is not None else NO_LABEL
+        return rows.setdefault(key, DeviceRow(key))
+
+    for r in conn.execute(
+        "select f.source_label lbl, u.location loc, count(*) n from files f"
+        " join units u on u.id = f.unit_id"
+        f" where f.purged = 0 and f.missing = 0 and f.kind in {_MEDIA_KINDS} group by 1, 2"
+    ):
+        d = row(r["lbl"])
+        d.files += r["n"]
+        if r["loc"] in ("source", "review", "archive", "trash"):
+            setattr(d, r["loc"], getattr(d, r["loc"]) + r["n"])
+    for r in conn.execute(
+        "select pf.source_label lbl, count(distinct u.id) n from group_members gm"
+        " join groups g on g.id = gm.group_id"
+        " join units u on u.id = gm.unit_id join files pf on pf.id = u.primary_file_id"
+        " join units ku on ku.id = g.suggested_keep_unit_id join files kf on kf.id = ku.primary_file_id"
+        f" where g.kind in {_DUP} and gm.unit_id != g.suggested_keep_unit_id"
+        " and u.location in ('source', 'review') and ku.location = 'archive'"
+        " and kf.source_label is not pf.source_label group by 1"
+    ):
+        row(r["lbl"]).dup_of_archive = r["n"]
+    for r in conn.execute(
+        "select pf.source_label lbl, count(*) n from units u join files pf on pf.id = u.primary_file_id"
+        " where u.primary_category = 'pernah-dibuang' group by 1"
+    ):
+        row(r["lbl"]).rediscarded = r["n"]
+    return sorted(rows.values(), key=lambda d: d.label)
+
+
 def build_report(conn: sqlite3.Connection, root: Path) -> Report:
     root = Path(root)
     total = conn.execute(
@@ -156,6 +207,7 @@ def build_report(conn: sqlite3.Connection, root: Path) -> Report:
         date_proposals=len(event_proposals(conn)),
         event_month_mismatch=_event_month_mismatch(conn),
         stale_xmp=count_stale_own(conn),
+        devices=device_rows(conn),
     )
 
 

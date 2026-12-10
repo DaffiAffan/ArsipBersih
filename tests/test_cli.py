@@ -121,3 +121,11 @@ def test_cli_scan_prints_run_summary(root, mini_collection):
     res = runner.invoke(app, ["scan", str(root)])
     assert res.exit_code == 0
     assert "Scan took " in res.stdout and "peak RAM:" in res.stdout
+
+
+@requires_exiftool
+def test_report_prints_devices(root, mini_collection):
+    runner.invoke(app, ["scan", str(root)])
+    res = runner.invoke(app, ["report", str(root)])
+    assert "By device:" in res.stdout
+    assert "  HP-A: " in res.stdout and "  HP-B: " in res.stdout

@@ -422,6 +422,12 @@ def report(root: Path = _root_arg()) -> None:
     typer.echo("By category:")
     for cat, n in sorted(r.by_category.items()):
         typer.echo(f"  {cat}: {n}")
+    typer.echo("By device:")
+    for d in r.devices:
+        typer.echo(
+            f"  {d.label}: {d.files} files (Sumber {d.source}, _review {d.review}, Arsip {d.archive},"
+            f" _sampah {d.trash}); duplicates of Arsip: {d.dup_of_archive}; pernah-dibuang: {d.rediscarded}"
+        )
     typer.echo(f"In _sampah: {human_bytes(r.bytes_in_trash)}")
     typer.echo(f"Saved by removing duplicates: {human_bytes(r.bytes_saved_duplicates)}")
     typer.echo(f"Non-media files left: {r.non_media_left}")
