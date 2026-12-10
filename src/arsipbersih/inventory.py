@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .db import new_id
 from .formats import IGNORED_NAMES, SKIP_DIRS, Kind, detect_kind
-from .layout import ARCHIVE_DIR, SOURCE_DIR, long_path
+from .layout import ARCHIVE_DIR, REVIEW_DIR, SOURCE_DIR, long_path
 
 NO_LABEL = "_tanpa-label"
 BATCH_SIZE = 1000
@@ -32,11 +32,20 @@ class InventoryResult:
     errors: int = 0
     error_paths: list[str] = field(default_factory=list)
     missing_paths: list[str] = field(default_factory=list)
+    # Files in Arsip/ or _review/ whose size or mtime changed since the last scan (G7): media
+    # ArsipBersih placed there should never change, so the scan warns about each one.
+    changed_kept: int = 0
+    changed_kept_paths: list[str] = field(default_factory=list)
 
     def record_error(self, rel: str) -> None:
         self.errors += 1
         if len(self.error_paths) < MAX_ERROR_PATHS:
             self.error_paths.append(rel)
+
+    def record_changed_kept(self, rel: str) -> None:
+        self.changed_kept += 1
+        if len(self.changed_kept_paths) < MAX_ERROR_PATHS:
+            self.changed_kept_paths.append(rel)
 
 
 def _is_link(entry: os.DirEntry) -> bool:
@@ -92,6 +101,10 @@ def _path_key(rel: str) -> str:
     return rel.casefold() if os.name == "nt" else rel
 
 
+def _under(rel: str, top: str) -> bool:
+    return rel.split("/", 1)[0] == top
+
+
 def _pick(cands: list, rel: str):
     """The row a walked path belongs to: exact spelling first, then a live row."""
     for c in cands:
@@ -143,6 +156,8 @@ def run_inventory(conn: sqlite3.Connection, root: Path) -> InventoryResult:
                 continue
             ext = abs_path.suffix.lower().lstrip(".")
             if row is not None:
+                if top == ARCHIVE_DIR and not row["purged"]:
+                    result.record_changed_kept(rel)  # still re-analysed below, as before
                 conn.execute(
                     "update files set size=?, mtime_ns=?, kind=?, ext=?, sha256=null,"
                     " hash_status=null, meta_status=null, visual_status=null, error=null,"
@@ -175,7 +190,17 @@ def run_inventory(conn: sqlite3.Connection, root: Path) -> InventoryResult:
             if key in seen_keys:
                 exists = False  # a case-only twin of a walked file: that file is another row's
             else:
-                exists = os.path.lexists(long_path(root.joinpath(*row["rel_path"].split("/"))))
+                path = long_path(root.joinpath(*row["rel_path"].split("/")))
+                exists = os.path.lexists(path)
+                if exists and _under(row["rel_path"], REVIEW_DIR):
+                    # _review/ is not walked: compare size/mtime here. The row is NOT reset, so
+                    # its stored hash stays and `report --check-hashes` flags the change too.
+                    try:
+                        st = os.stat(path)
+                        if (st.st_size, st.st_mtime_ns) != (row["size"], row["mtime_ns"]):
+                            result.record_changed_kept(row["rel_path"])
+                    except OSError:
+                        pass  # existence was just confirmed; an unreadable stat is not a change
             if exists and row["missing"]:
                 conn.execute("update files set missing=0 where id=?", (row["id"],))
             elif not exists and not row["missing"]:

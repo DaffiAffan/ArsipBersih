@@ -31,7 +31,10 @@ def test_second_scan_after_rapikan_is_stable(root, mini_collection):
     rapikan(root)
     conn = open_db(root)
     before = build_report(conn, root)
-    run_scan(root)
+    s2 = run_scan(root)
+    # Moving into Arsip/_review keeps size and mtime: no false "changed" warning (G7).
+    assert s2.inventory.changed_kept == 0
+    assert not any("changed since the last scan" in w for w in s2.warnings)
     r2 = rapikan(root)
     assert r2.moved_units == 0
     after = build_report(open_db(root), root)

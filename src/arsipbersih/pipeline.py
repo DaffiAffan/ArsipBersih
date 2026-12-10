@@ -100,6 +100,12 @@ def _inventory_warnings(inv: InventoryResult) -> list[str]:
     if inv.missing:
         out.append(f"{inv.missing} files are gone since the last scan")
         out.extend(f"gone: {p}" for p in inv.missing_paths[:MAX_WARNED_PATHS])
+    if inv.changed_kept:
+        out.append(
+            f"{inv.changed_kept} files in Arsip/_review changed since the last scan"
+            " (they should never change)"
+        )
+        out.extend(f"changed: {p}" for p in inv.changed_kept_paths[:MAX_WARNED_PATHS])
     if inv.skipped_dirs:
         out.append(f"{inv.skipped_dirs} cache folders skipped")
     if inv.non_media:
