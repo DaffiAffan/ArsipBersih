@@ -307,3 +307,29 @@ def test_due_does_not_load_embedding_vectors(tmp_path, monkeypatch):
 
     monkeypatch.setattr("arsipbersih.ai.train.load_embeddings", boom)
     assert not autotrain.due(conn, Settings())
+
+
+def test_adopt_reads_touched_units_inside_write_lock(tmp_path, monkeypatch):
+    import sqlite3
+
+    conn = make(tmp_path, LABELLED)
+    seen = []
+    real = autotrain.touched_units
+
+    def spy(c):
+        other = open_db(tmp_path)
+        other.execute("pragma busy_timeout = 0")
+        try:
+            other.execute("insert into settings(key, value) values('probe', '1')")
+            other.commit()
+            blocked = False
+        except sqlite3.OperationalError:
+            blocked = True
+        finally:
+            other.close()
+        seen.append((c.in_transaction, blocked))
+        return real(c)
+
+    monkeypatch.setattr("arsipbersih.ai.autotrain.touched_units", spy)
+    autotrain.adopt(conn, tmp_path, "zeroshot")
+    assert seen[-1] == (True, True)
