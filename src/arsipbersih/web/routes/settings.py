@@ -11,7 +11,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import HTMLResponse
 
 from ...calibrate import suggest_blur_threshold
-from ...config import Settings, load_settings, save_settings
+from ...config import Settings, load_settings, save_settings_keys
 from ..deps import get_conn, render
 from ..messages import UserError
 
@@ -109,7 +109,7 @@ def put_settings(changes: dict, conn: sqlite3.Connection = Depends(get_conn)):
     current = load_settings(conn)
     changed = {k for k, v in cleaned.items() if getattr(current, k) != v}
     new = replace(current, **cleaned)
-    save_settings(conn, new)
+    save_settings_keys(conn, new, changed)
     out = _payload(new)
     out["rescan_needed"] = bool(changed - {"workers"})
     return out

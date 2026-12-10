@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from ..classify import CATEGORY_PRIORITY, reclassify_units
-from ..config import Settings, load_settings, save_settings
+from ..config import Settings, load_settings, save_settings_keys
 from ..db import new_id
 from ..grouping import load_unit_views
 from .feedback import touched_units
@@ -244,7 +244,7 @@ def revert(conn: sqlite3.Connection, root: Path) -> int:
 
 
 def resume(conn: sqlite3.Connection) -> None:
-    save_settings(conn, replace(load_settings(conn), ai_autoadopt_paused=False))
+    save_settings_keys(conn, replace(load_settings(conn), ai_autoadopt_paused=False), ["ai_autoadopt_paused"])
 
 
 def runs(conn: sqlite3.Connection, limit: int = 20) -> list[dict]:

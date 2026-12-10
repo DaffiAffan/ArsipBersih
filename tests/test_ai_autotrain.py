@@ -333,3 +333,23 @@ def test_adopt_reads_touched_units_inside_write_lock(tmp_path, monkeypatch):
     monkeypatch.setattr("arsipbersih.ai.autotrain.touched_units", spy)
     autotrain.adopt(conn, tmp_path, "zeroshot")
     assert seen[-1] == (True, True)
+
+
+def test_resume_writes_only_pause_flag(tmp_path, monkeypatch):
+    conn = make(tmp_path, {"keuangan": 40, "lainnya": 40})
+    autotrain._set(conn, "ai_autoadopt_paused", True)
+    conn.commit()
+    real = autotrain.load_settings
+
+    def stale_then_adopt(c):
+        s = real(c)  # read first, then an adoption lands before resume writes
+        autotrain._set(c, "ai_head", "trained-v9")
+        c.commit()
+        return s
+
+    monkeypatch.setattr("arsipbersih.ai.autotrain.load_settings", stale_then_adopt)
+    autotrain.resume(conn)
+    monkeypatch.undo()
+    s = load_settings(conn)
+    assert s.ai_autoadopt_paused is False
+    assert s.ai_head == "trained-v9"
