@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from ..classify import CATEGORY_PRIORITY, reclassify_units
-from ..config import Settings, load_settings, save_settings
+from ..config import Settings, load_settings, save_settings_keys
 from ..db import new_id
 from ..grouping import load_unit_views
 from .feedback import touched_units
@@ -84,23 +84,31 @@ def _set(conn: sqlite3.Connection, key: str, value) -> None:
 def adopt(conn: sqlite3.Connection, root: Path, head: str,
           then: Callable[[sqlite3.Connection, int], None] | None = None) -> int:
     """Make ``head`` active. Labels are relabelled first (stored per head: harmless if we stop
-    there); then reclassifying source/review units, switching ai_head and ``then`` (the run row)
-    share ONE transaction. Only ai_head is written, so settings changed meanwhile stay.
+    there). Then ONE write transaction, taken before choosing units: the untouched set, the
+    reclassify, the switch of ai_head and ``then`` (the run row), so a unit the owner opens
+    meanwhile cannot be moved. Only ai_head is written, so settings changed meanwhile stay.
     Pinned units keep their label (ai_flags_for), so only untouched units can move."""
     head = canonical_head_name(head)
     relabel_all(conn, root, load_settings(conn), head)
-    # Touched units are never reclassified on a model change (spec 4.2 step 3): not even a
-    # non-AI rule may move them here and drop their unapplied decision.
-    untouched = set(_untouched_review_ids(conn))
-    rows = conn.execute("select id, primary_category from units where location in ('source','review')").fetchall()
-    before = {r[0]: r[1] for r in rows if r[0] in untouched}
-    with conn:
+    if conn.in_transaction:  # commit one the caller left open; BEGIN inside it would raise
+        conn.commit()
+    conn.execute("begin immediate")
+    try:
+        # Touched units are never reclassified on a model change (spec 4.2 step 3): not even a
+        # non-AI rule may move them here and drop their unapplied decision.
+        untouched = set(_untouched_review_ids(conn))
+        rows = conn.execute("select id, primary_category from units where location in ('source','review')").fetchall()
+        before = {r[0]: r[1] for r in rows if r[0] in untouched}
         settings = replace(load_settings(conn), ai_head=head)
         after = reclassify_units(conn, settings, list(before), commit=False)
         moved = sum(1 for u, cat in after.items() if before.get(u) != cat)
         _set(conn, "ai_head", head)
         if then is not None:
             then(conn, moved)
+    except BaseException:
+        conn.rollback()
+        raise
+    conn.commit()
     return moved
 
 
@@ -236,7 +244,7 @@ def revert(conn: sqlite3.Connection, root: Path) -> int:
 
 
 def resume(conn: sqlite3.Connection) -> None:
-    save_settings(conn, replace(load_settings(conn), ai_autoadopt_paused=False))
+    save_settings_keys(conn, replace(load_settings(conn), ai_autoadopt_paused=False), ["ai_autoadopt_paused"])
 
 
 def runs(conn: sqlite3.Connection, limit: int = 20) -> list[dict]:

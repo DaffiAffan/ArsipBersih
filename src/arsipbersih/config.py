@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import sqlite3
+from collections.abc import Iterable
 from dataclasses import dataclass
 
 DEFAULT_GENERIC_FOLDERS: tuple[str, ...] = (
@@ -71,4 +72,24 @@ def save_settings(conn: sqlite3.Connection, s: Settings) -> None:
                 "insert into settings(key, value) values(?, ?) "
                 "on conflict(key) do update set value = excluded.value",
                 (f.name, json.dumps(getattr(s, f.name))),
+            )
+
+
+def save_settings_keys(conn: sqlite3.Connection, s: Settings, keys: Iterable[str]) -> None:
+    """Write only ``keys`` (one transaction), so a setting changed elsewhere meanwhile is not
+    overwritten with a stale value. An unknown key raises ValueError before anything is written.
+    Commits (``with conn``): never call it inside an open transaction such as adopt's."""
+    keys = list(dict.fromkeys(keys))
+    known = {f.name for f in dataclasses.fields(s)}
+    unknown = [k for k in keys if k not in known]
+    if unknown:
+        raise ValueError(f"unknown settings: {', '.join(unknown)}")
+    if not keys:
+        return
+    with conn:
+        for k in keys:
+            conn.execute(
+                "insert into settings(key, value) values(?, ?) "
+                "on conflict(key) do update set value = excluded.value",
+                (k, json.dumps(getattr(s, k))),
             )

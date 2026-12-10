@@ -307,3 +307,65 @@ def test_due_does_not_load_embedding_vectors(tmp_path, monkeypatch):
 
     monkeypatch.setattr("arsipbersih.ai.train.load_embeddings", boom)
     assert not autotrain.due(conn, Settings())
+
+
+def test_adopt_reads_touched_units_inside_write_lock(tmp_path, monkeypatch):
+    import sqlite3
+
+    conn = make(tmp_path, LABELLED)
+    seen = []
+    real = autotrain.touched_units
+
+    def spy(c):
+        other = open_db(tmp_path)
+        other.execute("pragma busy_timeout = 0")
+        try:
+            other.execute("insert into settings(key, value) values('probe', '1')")
+            other.commit()
+            blocked = False
+        except sqlite3.OperationalError:
+            blocked = True
+        finally:
+            other.close()
+        seen.append((c.in_transaction, blocked))
+        return real(c)
+
+    monkeypatch.setattr("arsipbersih.ai.autotrain.touched_units", spy)
+    autotrain.adopt(conn, tmp_path, "zeroshot")
+    assert seen[-1] == (True, True)
+
+
+def test_resume_writes_only_pause_flag(tmp_path, monkeypatch):
+    conn = make(tmp_path, {"keuangan": 40, "lainnya": 40})
+    autotrain._set(conn, "ai_autoadopt_paused", True)
+    conn.commit()
+    real = autotrain.load_settings
+
+    def stale_then_adopt(c):
+        s = real(c)  # read first, then an adoption lands before resume writes
+        autotrain._set(c, "ai_head", "trained-v9")
+        c.commit()
+        return s
+
+    monkeypatch.setattr("arsipbersih.ai.autotrain.load_settings", stale_then_adopt)
+    autotrain.resume(conn)
+    monkeypatch.undo()
+    s = load_settings(conn)
+    assert s.ai_autoadopt_paused is False
+    assert s.ai_head == "trained-v9"
+
+
+def test_adopt_rolls_back_when_then_raises(tmp_path):
+    conn = make(tmp_path, LABELLED, untouched={"keuangan": 10})
+    cats = lambda: dict(conn.execute("select id, primary_category from units"))  # noqa: E731
+    autotrain._set(conn, "ai_head", "trained-v9")  # something adopt would overwrite
+    conn.commit()
+    before = cats()
+
+    def then(c, moved):
+        raise RuntimeError("run row failed")
+
+    with pytest.raises(RuntimeError):
+        autotrain.adopt(conn, tmp_path, "zeroshot", then)
+    assert cats() == before
+    assert load_settings(conn).ai_head == "trained-v9"

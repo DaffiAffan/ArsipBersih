@@ -1,3 +1,6 @@
+import pytest
+
+
 def test_put_settings_validates(web):
     assert web.put("/api/settings", json={"workers": 0}).status_code == 400
     assert web.put("/api/settings", json={"timezone": "Mars/Base"}).status_code == 400
@@ -68,3 +71,36 @@ def test_settings_repeats_hint_once(web):
     assert js.count(note) == 1  # defined once, used per section (not per field)
     assert js.count("${NOTE}") == 2  # one generic section note + the blur section
     assert 'class: "card"' not in js
+
+
+def test_put_settings_keeps_head_adopted_meanwhile(web, root, monkeypatch):
+    from arsipbersih.config import load_settings
+    from arsipbersih.db import open_db
+
+    real = load_settings
+
+    def read_then_adopt(conn):
+        s = real(conn)  # the request has read; an adoption now writes ai_head
+        other = open_db(root)
+        with other:
+            other.execute("insert into settings(key, value) values('ai_head', ?)"
+                          " on conflict(key) do update set value = excluded.value", ('"trained-v9"',))
+        other.close()
+        return s
+
+    monkeypatch.setattr("arsipbersih.web.routes.settings.load_settings", read_then_adopt)
+    assert web.put("/api/settings", json={"workers": 4}).status_code == 200
+    monkeypatch.undo()
+    s = web.get("/api/settings").json()
+    assert s["workers"] == 4 and s["ai_head"] == "trained-v9"
+
+
+def test_save_settings_keys_rejects_unknown_key(root):
+    from arsipbersih.config import Settings, save_settings_keys
+    from arsipbersih.db import open_db
+
+    conn = open_db(root)
+    with pytest.raises(ValueError):
+        save_settings_keys(conn, Settings(), ["workers", "nope"])
+    assert conn.execute("select count(*) from settings where key='workers'").fetchone()[0] == 0
+    conn.close()
