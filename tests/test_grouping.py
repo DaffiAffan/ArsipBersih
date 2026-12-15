@@ -271,3 +271,28 @@ def test_video_keeper_uses_shared_camera_data_rule(conn_with):
     assert choose_keeper_version(units) == gps.unit_id
     conn.execute("update media_info set has_gps=0, qt_datetime='2023-08-12'")
     assert not has_camera_data(next(u for u in load_unit_views(conn) if u.filename.startswith("VID-")))
+
+
+def _add_sidecar(conn, unit_id, rel, sha):
+    from arsipbersih.db import new_id
+
+    conn.execute(
+        "insert into files(id, unit_id, rel_path, orig_rel_path, size, mtime_ns, kind, ext,"
+        " source_label, sha256, hash_status) values(?,?,?,?,9,0,'sidecar','aae','HP',?,'done')",
+        (new_id(), unit_id, rel, rel, sha),
+    )
+    conn.commit()
+
+
+def test_identical_sidecars_do_not_group_different_photos(conn_with):
+    """Every sidecar is hashed since D-052; only primary files may form exact groups."""
+    conn = conn_with([
+        dict(name="IMG_1.jpg", path="Sumber/HP/DCIM", sha="p1"),
+        dict(name="IMG_2.jpg", path="Sumber/HP/DCIM", sha="p2"),
+    ])
+    for uid, rel in conn.execute(
+        "select u.id, f.rel_path from units u join files f on f.id = u.primary_file_id"
+    ).fetchall():
+        _add_sidecar(conn, uid, rel.rsplit(".", 1)[0] + ".aae", "same-sidecar")
+    run_grouping(conn, Settings())
+    assert member_count(conn, "duplikat-persis") == 0

@@ -9,7 +9,7 @@ dialog h3 { margin: 0 0 var(--space-3); font-size: var(--text-lg); }
 dialog .input {
   width: 100%; margin-top: var(--space-3); padding: var(--space-2);
   background: var(--color-bg); color: var(--color-text);
-  border: 1px solid var(--color-border); border-radius: var(--radius-control); font: inherit;
+  border: 1px solid var(--color-border-control); border-radius: var(--radius-control); font: inherit;
 }
 .dialog-actions { display: flex; justify-content: flex-end; gap: var(--space-2); margin-top: var(--space-5); }
 .help-dialog { min-width: min(320px, calc(100vw - var(--space-6))); }

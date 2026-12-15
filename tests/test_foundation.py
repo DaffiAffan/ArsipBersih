@@ -60,6 +60,18 @@ def test_settings_roundtrip_and_defaults(root):
     assert load_settings(conn).blur_threshold == 31.5
 
 
+def test_write_setting_does_not_commit(root):
+    """adopt writes ai_head inside BEGIN IMMEDIATE: the shared upsert must leave the commit to it."""
+    from arsipbersih.config import write_setting
+
+    conn = open_db(root)
+    conn.execute("begin immediate")
+    write_setting(conn, "ai_head", "trained-v7")
+    assert conn.in_transaction
+    conn.rollback()
+    assert load_settings(conn).ai_head != "trained-v7"
+
+
 def test_sanitize_component():
     assert sanitize_component('Rinjani: "Hari/1"?  ') == "Rinjani Hari 1"
     assert sanitize_component("...") == "_"

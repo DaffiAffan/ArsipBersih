@@ -14,7 +14,7 @@ from pathlib import Path
 import numpy as np
 
 from ..classify import CATEGORY_PRIORITY, reclassify_units
-from ..config import Settings, load_settings, save_settings_keys
+from ..config import Settings, load_settings, save_settings_keys, write_setting
 from ..db import new_id
 from ..grouping import load_unit_views
 from .feedback import touched_units
@@ -76,11 +76,6 @@ def _untouched_review_ids(conn: sqlite3.Connection) -> list[str]:
             if r[0] not in touched]
 
 
-def _set(conn: sqlite3.Connection, key: str, value) -> None:
-    conn.execute("insert into settings(key, value) values(?, ?)"
-                 " on conflict(key) do update set value = excluded.value", (key, json.dumps(value)))
-
-
 def adopt(conn: sqlite3.Connection, root: Path, head: str,
           then: Callable[[sqlite3.Connection, int], None] | None = None) -> int:
     """Make ``head`` active. Labels are relabelled first (stored per head: harmless if we stop
@@ -102,7 +97,7 @@ def adopt(conn: sqlite3.Connection, root: Path, head: str,
         settings = replace(load_settings(conn), ai_head=head)
         after = reclassify_units(conn, settings, list(before), commit=False)
         moved = sum(1 for u, cat in after.items() if before.get(u) != cat)
-        _set(conn, "ai_head", head)
+        write_setting(conn, "ai_head", head)
         if then is not None:
             then(conn, moved)
     except BaseException:
@@ -237,7 +232,7 @@ def revert(conn: sqlite3.Connection, root: Path) -> int:
         raise LookupError("no adopted model to go back from")
 
     def then(c: sqlite3.Connection, moved: int) -> None:
-        _set(c, "ai_autoadopt_paused", True)
+        write_setting(c, "ai_autoadopt_paused", True)
         c.execute("update ai_training_runs set outcome='reverted', moved=? where id=?", (moved, row[0]))
 
     return adopt(conn, root, row[2], then)

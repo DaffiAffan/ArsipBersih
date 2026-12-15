@@ -52,7 +52,7 @@
 .insp-ai { display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); margin: 0 0 var(--space-3); }
 .insp-ai-guess { margin: 0; flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .insp-ai-ctl { position: relative; }
-.insp-ai-btn { border-color: var(--color-border); }
+.insp-ai-btn { border-color: var(--color-border-control); }
 .insp-ai-menu { position: absolute; right: 0; top: calc(100% + var(--space-1)); z-index: 5; min-width: 180px; display: flex; flex-direction: column; padding: var(--space-1); background: var(--color-surface); border-radius: var(--radius-control); box-shadow: var(--shadow-float); }
 .insp-ai-menu[hidden] { display: none; }
 .insp-ai-item { text-align: left; padding: var(--space-2) var(--space-3); background: transparent; border: 0; border-radius: var(--radius-control); color: var(--color-text); font: inherit; cursor: pointer; }
