@@ -3,12 +3,12 @@ button, .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2);
   min-height: 32px; padding: var(--space-1) var(--space-3);
   background: var(--color-surface-2); color: var(--color-text);
-  border: 1px solid var(--color-border); border-radius: var(--radius-control);
+  border: 1px solid var(--color-border-control); border-radius: var(--radius-control);
   font: inherit; font-size: var(--text-sm); line-height: 1.4; white-space: nowrap;
   cursor: pointer; text-decoration: none;
   transition: background var(--duration-fast) var(--ease-out), border-color var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
 }
-button:hover, .btn:hover { border-color: var(--color-border-strong); }
+button:hover, .btn:hover { border-color: var(--color-border-control-hover); }
 button:disabled, .btn:disabled, .btn[aria-disabled="true"] { opacity: var(--opacity-disabled); cursor: not-allowed; }
 
 .btn-primary, button.primary { background: var(--color-accent); border-color: var(--color-accent); color: var(--color-on-accent); font-weight: 600; }
