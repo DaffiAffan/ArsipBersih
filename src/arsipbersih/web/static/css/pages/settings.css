@@ -7,7 +7,7 @@
 .settings-form .input, .settings-form input { background: var(--color-surface-2); color: var(--color-text); border: 1px solid var(--color-border-control); border-radius: var(--radius-control); padding: 6px 8px; font: inherit; }
 .settings-form textarea { grid-column: 1 / -1; width: 100%; }
 .blur-controls { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: center; margin: var(--space-2) 0; }
-.blur-controls input[type=range] { flex: 1; min-width: 200px; padding: 0; }
+.blur-controls input[type=range] { flex: 1; min-width: 200px; padding: 0; border: 0; background: transparent; }
 .blur-row { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .blur-row figure { margin: 0; text-align: center; font-size: var(--text-xs); }
 .blur-row img { display: block; border-radius: var(--radius-sm); background: var(--color-surface-2); }

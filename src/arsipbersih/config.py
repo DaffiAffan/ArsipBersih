@@ -67,7 +67,8 @@ def load_settings(conn: sqlite3.Connection) -> Settings:
 
 def write_setting(conn: sqlite3.Connection, key: str, value) -> None:
     """Upsert one setting WITHOUT committing: safe inside an open transaction (e.g. adopt's
-    BEGIN IMMEDIATE). The single place that writes the settings table (L11)."""
+    BEGIN IMMEDIATE). Every Settings field is written through here (L11); the scan's own
+    completion marker (pipeline.SCAN_DONE_KEY) is not a Settings field and keeps its upsert."""
     conn.execute(
         "insert into settings(key, value) values(?, ?) "
         "on conflict(key) do update set value = excluded.value",
