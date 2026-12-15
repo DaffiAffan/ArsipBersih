@@ -208,3 +208,10 @@ def test_check_hashes_retries_moved_file(root, mini_collection, monkeypatch):
     res = check_hashes(conn, root, None)
     assert state["moved"] and res.ok
     assert res.checked == len(_candidates(conn))
+
+
+def test_report_and_hashing_share_media_kinds():
+    """`--check-hashes` can only report "skipped 0" if report and the hash stage agree (G5)."""
+    from arsipbersih import hashing, report
+
+    assert report._MEDIA_KINDS is hashing.MEDIA_KINDS_SQL

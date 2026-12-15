@@ -22,7 +22,7 @@ CHUNK_FILES = 200
 CHUNK_BYTES = 512 * 2**20
 # Sidecars too: the owner's own .xmp/.aae must be checkable. They are never a unit's primary
 # file, so exact-duplicate groups (built from primary files) do not change.
-_MEDIA = "('photo','raw','video','gopro_aux','sidecar')"
+MEDIA_KINDS_SQL = "('photo','raw','video','gopro_aux','sidecar')"
 
 
 def sha256_file(path: Path, chunk: int = 1 << 20) -> str:
@@ -47,8 +47,8 @@ def _hash_worker(abs_path: str) -> tuple[str | None, str | None]:
 
 def _pending(conn: sqlite3.Connection) -> list[tuple[str, str, int]]:
     rows = conn.execute(
-        f"select id, rel_path, size from files where missing=0 and purged=0 and kind in {_MEDIA}"
-        " and hash_status is null order by id"
+        "select id, rel_path, size from files where missing=0 and purged=0"
+        f" and kind in {MEDIA_KINDS_SQL} and hash_status is null order by id"
     ).fetchall()
     return [(r[0], r[1], r[2] or 0) for r in rows]
 

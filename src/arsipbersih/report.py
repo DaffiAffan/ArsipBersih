@@ -13,12 +13,13 @@ from pathlib import Path
 from .dating.clock import device_warnings
 from .dating.infer import event_proposals
 from .dating.xmp import count_stale_own
-from .hashing import sha256_file
+from .hashing import MEDIA_KINDS_SQL, sha256_file
 from .formats import IGNORED_NAMES, SKIP_DIRS, Kind, detect_kind
 from .layout import ARCHIVE_DIR, REVIEW_DIR, SOURCE_DIR, STATE_DIR, TRASH_DIR, long_path
 from .planner import _archived_month
 
-_MEDIA_KINDS = "('photo','raw','video','gopro_aux','sidecar')"
+# One list with the hash stage: `--check-hashes` reports "skipped 0" only if both agree (G5).
+_MEDIA_KINDS = MEDIA_KINDS_SQL
 _DUP = "('duplikat-persis','duplikat-versi')"
 
 
