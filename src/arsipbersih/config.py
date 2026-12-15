@@ -65,14 +65,20 @@ def load_settings(conn: sqlite3.Connection) -> Settings:
     return Settings(**values)
 
 
+def write_setting(conn: sqlite3.Connection, key: str, value) -> None:
+    """Upsert one setting WITHOUT committing: safe inside an open transaction (e.g. adopt's
+    BEGIN IMMEDIATE). The single place that writes the settings table (L11)."""
+    conn.execute(
+        "insert into settings(key, value) values(?, ?) "
+        "on conflict(key) do update set value = excluded.value",
+        (key, json.dumps(value)),
+    )
+
+
 def save_settings(conn: sqlite3.Connection, s: Settings) -> None:
     with conn:
         for f in dataclasses.fields(s):
-            conn.execute(
-                "insert into settings(key, value) values(?, ?) "
-                "on conflict(key) do update set value = excluded.value",
-                (f.name, json.dumps(getattr(s, f.name))),
-            )
+            write_setting(conn, f.name, getattr(s, f.name))
 
 
 def save_settings_keys(conn: sqlite3.Connection, s: Settings, keys: Iterable[str]) -> None:
@@ -88,8 +94,4 @@ def save_settings_keys(conn: sqlite3.Connection, s: Settings, keys: Iterable[str
         return
     with conn:
         for k in keys:
-            conn.execute(
-                "insert into settings(key, value) values(?, ?) "
-                "on conflict(key) do update set value = excluded.value",
-                (k, json.dumps(getattr(s, k))),
-            )
+            write_setting(conn, k, getattr(s, k))

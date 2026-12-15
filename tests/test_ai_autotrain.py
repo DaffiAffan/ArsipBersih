@@ -11,7 +11,7 @@ from arsipbersih.ai import autotrain, heads, store
 from arsipbersih.ai.feedback import pin_units
 from arsipbersih.ai.heads import GROUPS
 from arsipbersih.ai.model import MODEL_NAME
-from arsipbersih.config import Settings, load_settings, save_settings
+from arsipbersih.config import Settings, load_settings, save_settings, write_setting
 from arsipbersih.db import open_db
 
 
@@ -337,13 +337,13 @@ def test_adopt_reads_touched_units_inside_write_lock(tmp_path, monkeypatch):
 
 def test_resume_writes_only_pause_flag(tmp_path, monkeypatch):
     conn = make(tmp_path, {"keuangan": 40, "lainnya": 40})
-    autotrain._set(conn, "ai_autoadopt_paused", True)
+    write_setting(conn, "ai_autoadopt_paused", True)
     conn.commit()
     real = autotrain.load_settings
 
     def stale_then_adopt(c):
         s = real(c)  # read first, then an adoption lands before resume writes
-        autotrain._set(c, "ai_head", "trained-v9")
+        write_setting(c, "ai_head", "trained-v9")
         c.commit()
         return s
 
@@ -358,7 +358,7 @@ def test_resume_writes_only_pause_flag(tmp_path, monkeypatch):
 def test_adopt_rolls_back_when_then_raises(tmp_path):
     conn = make(tmp_path, LABELLED, untouched={"keuangan": 10})
     cats = lambda: dict(conn.execute("select id, primary_category from units"))  # noqa: E731
-    autotrain._set(conn, "ai_head", "trained-v9")  # something adopt would overwrite
+    write_setting(conn, "ai_head", "trained-v9")  # something adopt would overwrite
     conn.commit()
     before = cats()
 
