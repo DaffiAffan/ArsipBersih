@@ -69,7 +69,7 @@ def test_hashing_resumes(root, make_image):
     assert run_hashing(conn, root, Settings()) == 0
 
 
-def test_new_file_same_size_as_purged_hashed_file_is_hashed(root, make_image):
+def test_purged_rows_are_not_rehashed(root, make_image):
     a = make_image(root / "Sumber/HP/a.jpg", seed=1)
     conn = open_db(root); run_inventory(conn, root)
     size = a.stat().st_size

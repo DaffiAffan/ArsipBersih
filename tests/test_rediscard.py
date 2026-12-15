@@ -141,3 +141,21 @@ def test_hash_once_archived_stays_kept_after_undo(root):
                  (new_id(), batch, k, fid))
     conn.commit()  # K was tidied into Arsip, then the batch was undone
     assert k not in rediscard.rediscarded_units(conn)
+
+
+def test_identical_sidecar_of_discarded_photo_is_not_rediscarded(root):
+    """A shared .aae hash (every sidecar is hashed since D-052) must not mark another photo."""
+    conn = open_db(root)
+    gone = _unit(conn, root, "_sampah/burem/HP-1/a.jpg", location="trash", sha="pa",
+                 decision="discard", applied=1)
+    other = _unit(conn, root, "Sumber/HP-2/b.jpg", location="source", sha="pb", label="HP-2")
+    for uid, rel in ((gone, "_sampah/burem/HP-1/a.aae"), (other, "Sumber/HP-2/b.aae")):
+        conn.execute(
+            "insert into files(id, unit_id, rel_path, orig_rel_path, size, kind, ext, source_label,"
+            " sha256, hash_status) values(?,?,?,?,9,'sidecar','aae','HP',?,'done')",
+            (new_id(), uid, rel, rel, "same-sidecar"),
+        )
+    conn.commit()
+    assert rediscard.rediscarded_units(conn) == {}
+    run_classify(conn, Settings())
+    assert _cat(conn, other) != "pernah-dibuang"
