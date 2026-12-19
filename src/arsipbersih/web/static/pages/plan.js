@@ -181,7 +181,13 @@ function render() {
 
 async function load() {
   showError("");
-  try { data = await api("GET", "/api/plan"); render(); } catch (e) { showError(e.message); }
+  if (!data) $("tidy-hint").textContent = "Memuat rencana…";
+  try { data = await api("GET", "/api/plan"); render(); }
+  catch (e) {
+    // fetch rejects with a TypeError when the server is unreachable or the page is left.
+    if (!data) $("tidy-hint").textContent = "";
+    showError(e instanceof TypeError ? "Rencana gagal dimuat. Pastikan serve masih berjalan, lalu muat ulang halaman." : e.message);
+  }
 }
 
 $("tidy-btn").addEventListener("click", async () => {

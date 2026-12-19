@@ -410,16 +410,28 @@ def check_space(root: Path, moves: list[UnitMove]) -> None:
     """Raise InsufficientSpace when cross-device copies would leave < 1 GiB free on a drive."""
     root = _norm(root)
     needed: dict[int, list] = {}  # st_dev -> [bytes, existing dir on that drive]
+    # One stat per folder, not per file: a plan holds tens of thousands of files in a few
+    # hundred folders, and the per-file walk made the Rencana page take a minute.
+    probes: dict[str, Path] = {}  # relative folder -> nearest existing folder
+    same: dict[tuple[str, str], bool] = {}  # (source folder, target folder) -> same drive
+
+    def probe_of(d: str) -> Path:
+        if d not in probes:
+            probes[d] = _nearest_existing(to_abs(root, d) if d else root)
+        return probes[d]
+
     for um in moves:
         for fm in um.files:
-            src, dst = to_abs(root, fm.src_rel), to_abs(root, fm.dst_rel)
+            key = (posixpath.dirname(fm.src_rel), posixpath.dirname(fm.dst_rel))
+            if key not in same:
+                same[key] = _same_device(probe_of(key[0]), probe_of(key[1]))
+            if same[key]:
+                continue  # same drive: a rename needs no space
             try:
-                size = os.stat(long_path(src)).st_size
+                size = os.stat(long_path(to_abs(root, fm.src_rel))).st_size
             except OSError:
                 continue  # a missing source fails in execute and needs no space
-            if _same_device(src, dst):
-                continue
-            probe = _nearest_existing(dst.parent)
+            probe = probe_of(key[1])
             slot = needed.setdefault(os.stat(long_path(probe)).st_dev, [0, probe])
             slot[0] += size
     for need, probe in needed.values():

@@ -525,3 +525,15 @@ def test_undo_fails_whole_unit_when_our_xmp_cannot_move(root, monkeypatch):
     assert tuple(conn.execute("select rel_path, unit_id from files where id=?", (xid,)).fetchone()) == (_OUR_XMP, uid)
     assert conn.execute("select location from units where id=?", (uid,)).fetchone()[0] == "archive"
     assert conn.execute("select status from moves where batch_id=?", (bid,)).fetchone()[0] == "done"
+
+
+def test_check_space_checks_each_folder_pair_once(root, monkeypatch):
+    # Rencana on 25k units: one drive check per folder pair, not per file.
+    calls = []
+    monkeypatch.setattr("arsipbersih.mover._same_device", lambda a, b: calls.append((a, b)) or True)
+    moves = [
+        UnitMove(f"u{i}", "archive", [FileMove(f"f{i}", f"Sumber/HP/DCIM/IMG_{i}.jpg", f"Arsip/2020/2020-01/IMG_{i}.jpg")])
+        for i in range(50)
+    ]
+    check_space(root, moves)
+    assert len(calls) == 1
