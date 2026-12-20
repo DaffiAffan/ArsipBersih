@@ -566,3 +566,24 @@ def test_grid_years_endpoint(web, review_units):
     assert r.status_code == 200
     assert r.json() == {"years": [], "undated": 2}
     assert web.get("/api/review/grid/nope/years").status_code == 400
+
+
+def test_decision_refuses_applied_units(web, root, review_units):
+    (a,) = review_units(1)
+
+    assert web.post("/api/review/decision", json={"unit_id": a, "decision": "discard"}).status_code == 200
+    conn = open_db(root)
+    try:
+        with conn:
+            conn.execute("update decisions set applied=1 where unit_id=?", (a,))
+    finally:
+        conn.close()
+    for d in (None, "keep"):
+        r = web.post("/api/review/decision", json={"unit_id": a, "decision": d})
+        assert r.status_code == 409, d
+    conn = open_db(root)
+    try:
+        row = conn.execute("select decision, applied from decisions where unit_id=?", (a,)).fetchone()
+    finally:
+        conn.close()
+    assert tuple(row) == ("discard", 1)

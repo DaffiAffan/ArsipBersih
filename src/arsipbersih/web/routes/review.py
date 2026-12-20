@@ -186,6 +186,11 @@ def decision(body: DecisionBody, request: Request, conn: sqlite3.Connection = De
         raise UserError("Keputusan tidak valid", 400)
     if conn.execute("select 1 from units where id=?", (body.unit_id,)).fetchone() is None:
         raise UserError("Unit tidak ditemukan", 404)
+    # An applied decision is history of a file that already moved: never rewrite or delete it.
+    if conn.execute(
+        "select 1 from decisions where unit_id=? and applied=1", (body.unit_id,)
+    ).fetchone() is not None:
+        raise UserError("Foto ini sudah diproses, tidak bisa diubah.", 409)
     if body.decision is None:
         decisions.clear(conn, body.unit_id)
     else:
