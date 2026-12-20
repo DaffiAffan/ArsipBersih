@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import re
 import sqlite3
 from datetime import datetime
 from typing import Literal
@@ -281,7 +282,9 @@ def group_detail(conn: sqlite3.Connection, group_id: str) -> dict | None:
 
 
 def _grid_order_sql(sort: str) -> str:
-    if sort == "date":
+    if sort == "newest":
+        return "(b.taken_at is null), b.taken_at desc, b.unit_id"
+    if sort in ("date", "oldest"):
         return "(b.taken_at is null), b.taken_at, b.unit_id"
     return "(fl.score is null), fl.score, (b.taken_at is null), b.taken_at, b.unit_id"
 
@@ -290,7 +293,23 @@ _GRID_FROM = (
     f"from ({_BRIEF_SQL}) b"
     " left join flags fl on fl.unit_id = b.unit_id and fl.category = b.primary_category"
     " left join files pf on pf.id = b.file_id"
+    " left join media_info mi on mi.file_id = b.file_id"
 )
+_GRID_COLS = "b.*, fl.score, fl.reason, pf.rel_path as primary_rel_path, pf.kind as file_kind, mi.duration_s"
+
+
+def month_start(month: str) -> str:
+    """'YYYY-MM' -> 'YYYY-MM-01'. Raises ValueError on any other shape."""
+    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
+        raise ValueError(month)
+    return f"{month}-01"
+
+
+def month_after(month: str) -> str:
+    """First day of the month after 'YYYY-MM' (exclusive upper bound for the whole month)."""
+    month_start(month)
+    y, m = int(month[:4]), int(month[5:])
+    return f"{y + 1:04d}-01-01" if m == 12 else f"{y:04d}-{m + 1:02d}-01"
 
 
 def _ai_doubt_order(conn: sqlite3.Connection, ids: list[str], head: str) -> list[str]:
@@ -328,28 +347,68 @@ def _ai_doubt_order(conn: sqlite3.Connection, ids: list[str], head: str) -> list
 def grid_order(
     conn: sqlite3.Connection,
     category: str,
-    sort: Literal["score", "date", "ai_doubt"] = "score",
+    sort: Literal["score", "newest", "oldest", "date", "ai_doubt"] = "score",
     view: Literal["all", "unseen", "seen", "keep", "discard"] = "all",
     head: str | None = None,
+    kind: Literal["all", "photo", "video"] = "all",
+    date_from: str | None = None,
+    date_to: str | None = None,
+    undated: bool = False,
 ) -> list[str]:
     if category not in GRID_CATEGORIES:
         return []
     if sort == "ai_doubt":
-        ids = grid_order(conn, category, "score", view)
+        ids = grid_order(conn, category, "score", view, None, kind, date_from, date_to, undated)
         return _ai_doubt_order(conn, ids, head or load_settings(conn).ai_head)
     cond = ""
+    args: list[str] = [category]
     if view == "unseen":
         cond = " and b.seen = 0 and b.decision is null"
     elif view == "seen":
         cond = " and b.seen = 1 and b.decision is null"
     elif view in ("keep", "discard"):
-        cond = f" and b.decision = '{view}'"
+        cond = " and b.decision = ?"
+        args.append(view)
+    if kind == "photo":
+        cond += " and pf.kind in ('photo','raw')"
+    elif kind == "video":
+        cond += " and pf.kind = 'video'"
+    if undated:
+        cond += " and b.taken_at is null"
+    else:
+        if date_from:
+            cond += " and b.taken_at >= ?"
+            args.append(month_start(date_from))
+        if date_to:
+            cond += " and b.taken_at < ?"
+            args.append(month_after(date_to))
     rows = conn.execute(
         f"select b.unit_id {_GRID_FROM}"
         f" where b.location='review' and b.primary_category=?{cond} order by {_grid_order_sql(sort)}",
-        (category,),
+        args,
     ).fetchall()
     return [r[0] for r in rows]
+
+
+def grid_years(conn: sqlite3.Connection, category: str) -> dict:
+    """Units in review for ``category`` per year of ``taken_at`` (ascending), plus undated count."""
+    if category not in GRID_CATEGORIES:
+        return {"years": [], "undated": 0}
+    years = [
+        {"year": r[0], "count": r[1]}
+        for r in conn.execute(
+            "select substr(taken_at, 1, 4) y, count(*) from units"
+            " where location='review' and primary_category=? and taken_at is not null"
+            " group by y order by y",
+            (category,),
+        )
+    ]
+    undated = conn.execute(
+        "select count(*) from units where location='review' and primary_category=?"
+        " and taken_at is null",
+        (category,),
+    ).fetchone()[0]
+    return {"years": years, "undated": undated}
 
 
 def _grid_item(r: sqlite3.Row, badges: dict[str, list[str]]) -> dict:
@@ -362,6 +421,8 @@ def _grid_item(r: sqlite3.Row, badges: dict[str, list[str]]) -> dict:
             "taken_at": r["taken_at"],
             "badges": badges.get(r["unit_id"], []),
             "name": (r["primary_rel_path"] or "").rsplit("/", 1)[-1],
+            "kind": r["file_kind"],
+            "duration_s": r["duration_s"],
         }
     )
     return item
@@ -374,7 +435,7 @@ def grid_items_by_ids(conn: sqlite3.Connection, category: str, unit_ids: list[st
     for part in _chunks(unit_ids):
         marks = ",".join("?" * len(part))
         for r in conn.execute(
-            f"select b.*, fl.score, fl.reason, pf.rel_path as primary_rel_path {_GRID_FROM}"
+            f"select {_GRID_COLS} {_GRID_FROM}"
             f" where b.location='review' and b.primary_category=? and b.unit_id in ({marks})",
             (category, *part),
         ):
@@ -386,7 +447,7 @@ def grid_items_by_ids(conn: sqlite3.Connection, category: str, unit_ids: list[st
 def grid_items(
     conn: sqlite3.Connection,
     category: str,
-    sort: Literal["score", "date"] = "score",
+    sort: Literal["score", "newest", "oldest", "date"] = "score",
     offset: int = 0,
     limit: int = GRID_PAGE,
 ) -> dict:
@@ -397,7 +458,7 @@ def grid_items(
     ).fetchone()[0]
     order = _grid_order_sql(sort)
     rows = conn.execute(
-        f"select b.*, fl.score, fl.reason, pf.rel_path as primary_rel_path {_GRID_FROM}"
+        f"select {_GRID_COLS} {_GRID_FROM}"
         f" where b.location='review' and b.primary_category=? order by {order} limit ? offset ?",
         (category, limit, offset),
     ).fetchall()
