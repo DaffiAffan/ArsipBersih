@@ -20,6 +20,19 @@
 .cmp-pane { position: absolute; inset: 0; overflow: hidden; cursor: pointer; user-select: none; }
 .cmp-pane img { width: 100%; height: 100%; object-fit: contain; display: block; will-change: transform; transition: opacity var(--duration-base) var(--ease-out); }
 .cmp-photo.is-discard .cmp-pane img { opacity: var(--opacity-discarded); }
+.cmp-play {
+  position: absolute; inset: 0; margin: auto; width: 56px; height: 56px; border-radius: var(--radius-pill);
+  display: grid; place-items: center; font-size: var(--text-lg); color: var(--color-text); background: var(--scrim-photo); pointer-events: none;
+}
+.cmp-pane.is-playing { cursor: default; }
+.cmp-pane.is-video:not(.is-playing) { cursor: pointer; }
+.cmp-photo.is-discard .cmp-video { opacity: var(--opacity-discarded); }
+.cmp-status {
+  position: absolute; left: 0; right: 0; bottom: 0; padding: var(--space-2); text-align: center; pointer-events: none;
+  font-size: var(--text-sm); background: var(--scrim-photo); color: var(--color-text);
+}
+.cmp-status.is-error { color: var(--color-danger); }
+.cmp-pane .cmp-video { width: 100%; height: 100%; object-fit: contain; display: block; background: var(--color-photo-bg); }
 .cmp-pane.zoomed { cursor: grab; }
 .cmp-pane.dragging { cursor: grabbing; }
 .cmp-mark {

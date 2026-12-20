@@ -89,7 +89,7 @@ function showInfo() {
 // Forget the shown group first, so a key press while the next one loads never lands on the
 // previous group's members (readyGroup refuses instead).
 function clearDetail() {
-  if (cmp) cmp.destroy();
+  if (cmp) { cmp.pauseAll(); cmp.destroy(); }
   zoomBtn.setAttribute("aria-pressed", "false");
   clearTimeout(detailTimer);
   detail = null; cmp = null; mfocus = 0;
@@ -252,6 +252,7 @@ function openFull() {
   const others = members.filter((m) => m !== keeper);
   if (!others.length) return;
   viewerOpen = true;
+  if (cmp) cmp.pauseAll(); // one video at a time: the viewer may play its own
   openViewer({
     mode: "compare",
     items: others.map((m) => [keeper, m]),
@@ -281,7 +282,7 @@ async function moveGroup(step, atEnd = null) {
 const keyMap = {
   ArrowUp: () => moveGroup(-1), ArrowDown: () => moveGroup(1),
   ArrowLeft: () => setMember(mfocus - 1), ArrowRight: () => setMember(mfocus + 1),
-  s: () => decide(mfocus, "keep"), d: (ev) => { if (!(ev && ev.shiftKey)) decide(mfocus, "discard"); },
+  s: () => decide(mfocus, "keep"), a: () => decide(mfocus, null), d: (ev) => { if (!(ev && ev.shiftKey)) decide(mfocus, "discard"); },
   Enter: () => acceptActive(), " ": () => openFull(), z: () => toggleZoom(), i: () => toggleInfo(),
 };
 let unbindKeys = bindKeys(keyMap);
@@ -291,6 +292,8 @@ window.addEventListener("pageshow", (ev) => { if (ev.persisted) unbindKeys = bin
 registerHelp([
   { title: "Review grup", keys: [["↑ ↓", "Grup sebelumnya / berikutnya (di ujung daftar memuat grup berikutnya)"],
     ["← →", "Pindah foto di grup"], ["S", "Simpan foto terpilih"], ["D", "Buang foto terpilih"],
+    ["A", "Kembalikan foto terpilih ke belum diputuskan"],
+    ["Spasi", "Saat video dipilih: putar/jeda (Enter dan layar penuh tidak berlaku sampai fokus pindah)"],
     ["Enter", "Ikuti saran untuk grup ini, lalu ke grup berikutnya"], ["Spasi", "Layar penuh (banding dengan yang disarankan disimpan)"],
     ["Z", "Zoom bareng: semua foto di grup di-zoom dan digeser serentak"], ["I", "Buka/tutup panel info"], ["?", "Bantuan ini"]] },
   { title: "Penanda", keys: [["Saran: simpan", "Hanya saran. Foto tetap terang sampai kamu memutuskan."],
