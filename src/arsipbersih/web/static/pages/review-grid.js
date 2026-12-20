@@ -121,13 +121,14 @@ root.classList.add("grid-root");
 root.append(el("div", { class: "grid-layout" }, grid.el, inspEl));
 const bar = mountStatusBar(root, {
   category, mode: "grid", label,
-  hints: [["S", "simpan"], ["D", "buang"], ["A", "netral"], ["Backspace", "urungkan"], ["Spasi", "layar penuh"], ["?", "semua tombol"]],
+  hints: [["S", "simpan"], ["D", "buang"], ["A", "netral"], ["Backspace", "batalkan"], ["Spasi", "layar penuh"], ["?", "semua tombol"]],
   beforeApply: async () => {
+    decider.forgetLast(); // applied decisions can no longer be undone with Backspace
     if (await flushSeen()) return true;
     toast("Tidak bisa mengirim daftar foto yang sudah dilihat. Coba lagi sebentar.", { kind: "error" });
     return false;
   },
-  onApplied: () => { loadYears().finally(() => reload().catch(fail)); },
+  onApplied: () => { decider.forgetLast(); loadYears().finally(() => reload().catch(fail)); },
 });
 
 function applySize() {
@@ -166,6 +167,7 @@ function showInspector() {
 
 async function reload() {
   flushSeen(); // queued ids keep their dot and still reach the server
+  decider.forgetLast();
   toolbar.setActive(view);
   refreshCounts();
   await grid.reload({ sort, view, ...filters.value });
@@ -185,7 +187,7 @@ async function loadYears() {
 const decider = createDecider({
   category, grid, bar, toolbar, insp, viewer: () => viewer, scroller,
   noBulk: NO_BULK ? NO_BULK_TEXT : null, onChanged: changed, showInspector, onFail: fail,
-  autoAdvance: () => autoAdvance,
+  autoAdvance: () => autoAdvance && view !== "keep" && view !== "discard", // decided-only lists: nothing to hop to
 });
 const { decide, changeGroup } = decider;
 
@@ -202,7 +204,7 @@ function neutralFocused() { const it = grid.focused(); if (it) decide(it.unit_id
 
 const viewer = createGridViewer({
   category, grid, onError: fail, onChangeGroup: changeGroup,
-  autoAdvance: () => autoAdvance, onUndo: () => decider.undoLast(),
+  autoAdvance: () => autoAdvance && view !== "keep" && view !== "discard", onUndo: () => decider.undoLast(),
   onDecide: async (unitId, decision) => {
     if (bar.applying) { toast(decider.BUSY_APPLY); return false; }
     return decide(unitId, decision);
@@ -223,7 +225,7 @@ const gridKeys = {
   a: neutralFocused,
   Backspace: () => { decider.undoLast().catch(fail); },
   Enter: nextPhoto,
-  " ": () => viewer.open(grid.focus),
+  " ": () => { if (!decider.busy) viewer.open(grid.focus); },
   i: () => toggleInspector(),
   n: () => toggleCaptions(),
 };
@@ -234,7 +236,7 @@ window.addEventListener("pageshow", (ev) => { if (ev.persisted) unbindGrid = bin
 registerHelp([
   { title: "Review grid", keys: [["S", "Simpan foto terpilih, lalu ke foto berikutnya yang belum diputuskan"],
     ["D", "Buang foto terpilih, lalu ke foto berikutnya yang belum diputuskan"],
-    ["A", "Kembalikan foto terpilih ke belum diputuskan"], ["Backspace", "Urungkan keputusan terakhir (satu langkah)"],
+    ["A", "Kembalikan foto terpilih ke belum diputuskan"], ["Backspace", "Batalkan keputusan terakhir (satu langkah)"],
     ["Enter", "Lanjut ke foto berikutnya (tanpa keputusan)"], ["Shift+D", NO_BULK ? NO_BULK_TEXT : BULK_LABEL],
     ["Spasi", "Layar penuh (juga klik ganda)"], ["← → ↑ ↓", "Pindah foto (satu klik juga hanya menyorot)"], ["I", "Buka/tutup panel info"],
     ["N", "Tampilkan/sembunyikan nama file"], ["?", "Bantuan ini"]] },

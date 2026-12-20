@@ -44,7 +44,8 @@ export function mountToolbar(container, { title, countText = "", segments = [], 
   let sizeInput = null;
   if (size) {
     sizeInput = el("input", { type: "range", min: "0", max: String(size.max), step: "1", "aria-label": "Ukuran thumbnail",
-      oninput: (e) => onSize(Number(e.target.value)) });
+      oninput: (e) => onSize(Number(e.target.value)),
+      onchange: (e) => e.target.blur(), onpointerup: (e) => e.target.blur() }); // keys go back to the grid
     sizeInput.value = String(size.value);
     parts.push(el("label", { class: "toolbar-size", title: "Ukuran thumbnail" }, sizeInput));
   }

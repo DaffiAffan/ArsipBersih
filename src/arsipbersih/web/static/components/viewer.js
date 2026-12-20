@@ -61,7 +61,7 @@ export function openViewer({ mode = "single", items, index = 0, onDecide, onInde
   const hasImage = items.flat().some((it) => it && !(it.media && it.media.kind === "video"));
   // Without onDecide (a clip opened from a link) the viewer only shows: no decision keys.
   const undoOn = Boolean(onDecide && onUndo && mode !== "compare");
-  const decideKeys = onDecide ? [["S", "simpan"], ["D", "buang"], ["A", "netral"], ...(undoOn ? [["Backspace", "urungkan"]] : [])] : [];
+  const decideKeys = onDecide ? [["S", "simpan"], ["D", "buang"], ["A", "netral"], ...(undoOn ? [["Backspace", "batalkan"]] : [])] : [];
   // Enter: compare mode follows the suggestion; grid/single mode only moves on (no decision).
   const enterKey = mode === "compare" ? [["Enter", "ikuti saran"]] : [["Enter", "lanjut"]];
   const hintKeys = [["← →", "pindah"], ...decideKeys, ...(onDecide || mode !== "compare" ? enterKey : []),
@@ -157,7 +157,7 @@ export function openViewer({ mode = "single", items, index = 0, onDecide, onInde
       renderSide();
       if (ok && autoAdvance && mode === "single" && (kind === "keep" || kind === "discard")) {
         const n = await findNext(at);
-        if (!closed && i === at && n >= 0) go(n);
+        if (!closed && i === at) { if (n >= 0) go(n); else toast("Tidak ada lagi foto yang belum diputuskan di daftar ini."); }
       }
       return ok;
     } finally { working = false; }
@@ -215,7 +215,7 @@ export function openViewer({ mode = "single", items, index = 0, onDecide, onInde
   const unhelp = pushHelp([{ title: "Layar penuh", keys: [
     ["← →", "Foto sebelumnya / berikutnya"],
     ...(onDecide ? [["S", `Simpan foto ini${hopText}`], ["D", `Buang foto ini${hopText}`], ["A", "Kembalikan ke belum diputuskan"],
-      ...(undoOn ? [["Backspace", "Urungkan keputusan terakhir"]] : [])] : []),
+      ...(undoOn ? [["Backspace", "Batalkan keputusan terakhir"]] : [])] : []),
     mode === "compare" ? ["Enter", "Ikuti saran, lalu ke foto berikutnya"] : ["Enter", "Lanjut ke foto berikutnya"],
     ...(hasVideo ? [["Spasi", "Putar / jeda video"]] : []),
     ...(hasImage ? [["Roda mouse", "Zoom foto"], ["Seret", "Geser foto yang di-zoom"], ["Klik ganda", "Kembalikan zoom"]] : []),

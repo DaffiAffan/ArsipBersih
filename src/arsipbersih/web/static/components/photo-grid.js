@@ -158,11 +158,14 @@ export function createPhotoGrid({ category, scroller, emptyText, onOpen, onFocus
 
   // The first item after index `from` without a decision, loading further pages when needed;
   // -1 when there is none (or the list was reloaded meanwhile).
-  async function nextUndecided(from) {
+  // At most `maxPages` further pages are fetched; past that the scan gives up (-1).
+  async function nextUndecided(from, maxPages = 2) {
     const gen = generation;
+    let pages = 0;
     for (let j = from + 1; ; j += 1) {
       while (j >= items.length) {
-        if (loadFailed || next >= order.length) return -1;
+        if (loadFailed || next >= order.length || pages >= maxPages) return -1;
+        pages += 1;
         await loadMore();
         if (gen !== generation) return -1;
         if (j >= items.length && (loadFailed || next >= order.length)) return -1;

@@ -38,18 +38,20 @@ function yearOf(v) {
 export function isFiltered(v) { return v.kind !== "all" || v.undated || Boolean(v.from || v.to); }
 
 // years: { years: [{year, count}], undated }; onChange(value) after every change by the owner.
-export function mountGridFilters({ years = { years: [], undated: 0 }, value = NO_FILTER, onChange }) {
+// `years` stays null until setYears brings the real list: a saved year or "Tanpa tanggal" is kept
+// (not validated) until then.
+export function mountGridFilters({ years = null, value = NO_FILTER, onChange }) {
   let cur = cleanFilter(value, years);
   let data = years;
 
   const kindBtns = KINDS.map(([k, text]) => el("button", { type: "button", "data-value": k,
-    onclick: onClick(() => { if (cur.kind !== k) { cur = { ...cur, kind: k }; paint(); onChange(cur); } }) }, text));
+    onclick: onClick(() => { if (cur.kind !== k) { cur = { ...cur, kind: k }; rangeBox.hidden = true; paint(); onChange(cur); } }) }, text));
   const kindSeg = el("div", { class: "segment", role: "group", "aria-label": "Jenis" }, ...kindBtns);
 
   const dateSel = el("select", { class: "toolbar-select", "aria-label": "Tanggal", onchange: (e) => {
     const v = e.target.value;
     e.target.blur(); // keys (S/D/A) go back to the grid
-    if (v === RANGE_PICK) { rangeBox.hidden = false; fromIn.value = cur.from; toIn.value = cur.to; fromIn.focus(); return; }
+    if (v === RANGE_PICK) { openRange(); return; }
     rangeBox.hidden = true;
     if (v === "all") cur = { ...cur, from: "", to: "", undated: false };
     else if (v === "undated") cur = { ...cur, from: "", to: "", undated: true };
@@ -58,8 +60,16 @@ export function mountGridFilters({ years = { years: [], undated: 0 }, value = NO
     onChange(cur);
   } });
 
-  const fromIn = el("input", { type: "month", class: "toolbar-select", "aria-label": "Dari bulan" });
-  const toIn = el("input", { type: "month", class: "toolbar-select", "aria-label": "Sampai bulan" });
+  // Enter applies, Escape cancels (the global keys ignore typing in inputs).
+  const rangeKeys = (e) => {
+    if (e.key === "Enter") { e.preventDefault(); apply(); } else if (e.key === "Escape") { e.preventDefault(); cancelRange(); }
+  };
+  const fromIn = el("input", { type: "month", class: "toolbar-select", "aria-label": "Dari bulan", onkeydown: rangeKeys });
+  const toIn = el("input", { type: "month", class: "toolbar-select", "aria-label": "Sampai bulan", onkeydown: rangeKeys });
+  function openRange() { rangeBox.hidden = false; editBtn.hidden = true; fromIn.value = cur.from; toIn.value = cur.to; fromIn.focus(); }
+  function cancelRange() { rangeBox.hidden = true; paint(); }
+  // An active range is already selected in the dropdown, so it needs its own way back in.
+  const editBtn = el("button", { type: "button", class: "btn btn-ghost", hidden: true, onclick: onClick(openRange) }, "Ubah");
   const apply = () => {
     if (!fromIn.value && !toIn.value) { toast("Isi bulan awal atau bulan akhir."); return; }
     if (fromIn.value && toIn.value && fromIn.value > toIn.value) { toast("Bulan awal tidak boleh sesudah bulan akhir.", { kind: "error" }); return; }
@@ -71,18 +81,23 @@ export function mountGridFilters({ years = { years: [], undated: 0 }, value = NO
   const rangeBox = el("span", { class: "grid-range", hidden: true },
     el("label", {}, "Dari ", fromIn), el("label", {}, "Sampai ", toIn),
     el("button", { type: "button", class: "btn btn-secondary", onclick: onClick(apply) }, "Pakai"),
-    el("button", { type: "button", class: "btn btn-ghost", onclick: onClick(() => { rangeBox.hidden = true; paint(); }) }, "Batal"));
+    el("button", { type: "button", class: "btn btn-ghost", onclick: onClick(cancelRange) }, "Batal"));
 
   function paintDate() {
     const picked = cur.undated ? "undated" : !cur.from && !cur.to ? "all" : yearOf(cur) || RANGE_PICK;
+    const known = data || { years: [], undated: 0 };
     const opts = [el("option", { value: "all" }, "Semua tanggal"),
-      ...data.years.map((r) => el("option", { value: r.year }, `${r.year} (${fmtNum(r.count)})`)),
-      ...(data.undated ? [el("option", { value: "undated" }, `Tanpa tanggal (${fmtNum(data.undated)})`)] : [])];
+      ...known.years.map((r) => el("option", { value: r.year }, `${r.year} (${fmtNum(r.count)})`)),
+      ...(known.undated ? [el("option", { value: "undated" }, `Tanpa tanggal (${fmtNum(known.undated)})`)] : [])];
+    // years not loaded yet: show the saved choice without counts
+    if (!data && picked === "undated") opts.push(el("option", { value: "undated" }, "Tanpa tanggal"));
+    else if (!data && picked !== "all" && picked !== RANGE_PICK) opts.push(el("option", { value: picked }, picked));
     const rangeText = picked === RANGE_PICK ? `Rentang ${cur.from || "…"} sampai ${cur.to || "…"}` : "Atur rentang…";
     opts.push(el("option", { value: RANGE_PICK }, rangeText));
     dateSel.replaceChildren(...opts);
     dateSel.value = picked;
     dateSel.classList.toggle("is-filtered", picked !== "all");
+    editBtn.hidden = picked !== RANGE_PICK || !rangeBox.hidden;
   }
 
   function paint() {
@@ -92,7 +107,7 @@ export function mountGridFilters({ years = { years: [], undated: 0 }, value = NO
   paint();
 
   return {
-    el: el("span", { class: "toolbar-filters" }, kindSeg, dateSel, rangeBox),
+    el: el("span", { class: "toolbar-filters" }, kindSeg, dateSel, editBtn, rangeBox),
     isActive: () => isFiltered(cur),
     get value() { return cur; },
     setValue(v) { cur = cleanFilter(v, data); paint(); },
