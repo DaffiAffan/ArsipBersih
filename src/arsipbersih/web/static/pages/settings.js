@@ -26,7 +26,7 @@ const GROUPS = [
 const form = document.getElementById("settings-form");
 const msg = document.getElementById("settings-msg");
 const inputs = {};
-let folders, tz, workers, slider, sliderVal, examplesBox;
+let folders, tz, workers, autoAdvance, slider, sliderVal, examplesBox;
 let blurValue = null;
 
 function say(text, ok = true) {
@@ -108,6 +108,11 @@ function build() {
   folders = el("textarea", { rows: 10, name: "generic_folders", class: "input" });
   form.append(el("fieldset", { class: "settings-section" }, el("legend", {}, "Acara"),
     el("label", { class: "field" }, el("span", {}, "Folder bawaan (satu nama per baris)"), folders)));
+  autoAdvance = el("input", { type: "checkbox", name: "review_auto_advance" });
+  form.append(el("fieldset", { class: "settings-section" }, el("legend", {}, "Review"),
+    el("label", { class: "field" }, autoAdvance,
+      el("span", {}, "Setelah S/D, langsung ke foto berikutnya yang belum diputuskan")),
+    el("p", { class: "muted section-note" }, "Kalau dimatikan, sorotan tetap di foto yang baru diputuskan.")));
   tz = el("input", { type: "text", name: "timezone", class: "input" });
   workers = el("input", { type: "number", min: 1, max: 8, step: 1, name: "workers", class: "input" });
   form.append(el("fieldset", { class: "settings-section" }, el("legend", {}, "Umum"),
@@ -120,6 +125,7 @@ function fill(s) {
   folders.value = s.generic_folders.join("\n");
   tz.value = s.timezone;
   workers.value = s.workers;
+  autoAdvance.checked = s.review_auto_advance;
   blurValue = s.blur_threshold;
   slider.value = s.blur_effective;
   sliderVal.textContent = s.blur_threshold == null ? `otomatis (${Number(s.blur_effective).toFixed(1)})` : String(s.blur_threshold);
@@ -128,6 +134,7 @@ function fill(s) {
 
 async function save() {
   const body = { blur_threshold: blurValue, timezone: tz.value, workers: Number(workers.value),
+    review_auto_advance: autoAdvance.checked,
     generic_folders: folders.value.split("\n") };
   for (const [k, input] of Object.entries(inputs)) body[k] = input.value === "" ? null : Number(input.value);
   try {
