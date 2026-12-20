@@ -6,12 +6,13 @@ import { CATEGORY_LABELS } from "/static/components/labels.js";
 import { confirmDialog } from "/static/components/dialog.js";
 import { toast } from "/static/components/toast.js";
 import { offerUndo, clearDecisions } from "/static/components/undo.js";
+import { NONE_LEFT, FAR_LEFT } from "/static/components/photo-grid.js";
 
 const BULK_MAX = 500; // POST /api/review/decisions limit
 export const BULK_LABEL = "Buang yang belum disimpan di layar ini";
 const BUSY_APPLY = "Terapkan sedang berjalan, tunggu sampai selesai.";
 const BUSY_SAVE = "Masih menyimpan keputusan sebelumnya, coba lagi sebentar.";
-const NONE_LEFT = "Tidak ada lagi foto yang belum diputuskan di daftar ini.";
+
 const LEFT_REVIEW_TEXT = "Tidak masuk kategori review mana pun lagi. Foto ini pindah ke Arsip saat Rapikan berikutnya.";
 
 // grid, bar, toolbar, insp: the page's parts; viewer(): the fullscreen viewer (created later);
@@ -56,7 +57,8 @@ export function createDecider({ category, grid, bar, toolbar, insp, viewer, scro
     try {
       const n = await grid.nextUndecided(item.idx);
       if (n >= 0 && grid.focused() === item) grid.setFocus(n);
-      else if (n < 0) toast(NONE_LEFT);
+      else if (n === -1) toast(NONE_LEFT);
+      else if (n === -2) toast(FAR_LEFT);
     } catch (e) { onFail(e); } finally { hopping = false; }
     return ok;
   }

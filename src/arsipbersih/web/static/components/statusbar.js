@@ -47,8 +47,8 @@ export function mountStatusBar(container, { category, mode, label = category, hi
       const mine = cats && cats.find((c) => c.category === category);
       summary.replaceChildren(
         ...(mine ? [el("span", { class: "statusbar-progress" }, `Diputuskan ${fmtNum(mine.done)} / ${fmtNum(mine.count)}`), " · "] : []),
-        el("span", { class: "statusbar-keep" }, `${fmtNum(p.keep)} disimpan`), " · ",
-        el("span", { class: "statusbar-discard" }, `${fmtNum(p.discard)} dibuang`));
+        el("span", { class: "statusbar-keep" }, `Disimpan ${fmtNum(p.keep)}`), " · ",
+        el("span", { class: "statusbar-discard" }, `Dibuang ${fmtNum(p.discard)}`));
     }
     paint();
   }

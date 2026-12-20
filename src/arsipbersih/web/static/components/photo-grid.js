@@ -4,6 +4,10 @@ import { api, el } from "/static/core/api.js";
 import { CATEGORY_LABELS } from "/static/components/labels.js";
 import { renderThumb, updateThumb } from "/static/components/thumb.js";
 
+// Toasts for nextUndecided() results -1 and -2 (grid page and fullscreen viewer).
+export const NONE_LEFT = "Tidak ada lagi foto yang belum diputuskan di daftar ini.";
+export const FAR_LEFT = "Foto berikutnya yang belum diputuskan masih jauh. Gulir atau pakai panah untuk lanjut.";
+
 const PAGE = 120;
 
 function fmtScore(v) {
@@ -156,19 +160,21 @@ export function createPhotoGrid({ category, scroller, emptyText, onOpen, onFocus
         && sentinel.getBoundingClientRect().top < window.innerHeight + 600) loadMore();
   }
 
-  // The first item after index `from` without a decision, loading further pages when needed;
-  // -1 when there is none (or the list was reloaded meanwhile).
-  // At most `maxPages` further pages are fetched; past that the scan gives up (-1).
+  // The first item after index `from` without a decision, loading further pages when needed.
+  // -1: none left in the list; -2: gave up after `maxPages` further pages (more may follow);
+  // -3: the list was reloaded or a page failed to load meanwhile (nothing to say).
   async function nextUndecided(from, maxPages = 2) {
     const gen = generation;
     let pages = 0;
     for (let j = from + 1; ; j += 1) {
       while (j >= items.length) {
-        if (loadFailed || next >= order.length || pages >= maxPages) return -1;
+        if (loadFailed) return -3;
+        if (next >= order.length) return -1;
+        if (pages >= maxPages) return -2;
         pages += 1;
         await loadMore();
-        if (gen !== generation) return -1;
-        if (j >= items.length && (loadFailed || next >= order.length)) return -1;
+        if (gen !== generation || loadFailed) return -3;
+        if (j >= items.length && next >= order.length) return -1;
       }
       if (!items[j].decision) return j;
     }

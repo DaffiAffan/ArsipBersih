@@ -4,6 +4,7 @@ import { renderInspector } from "/static/components/inspector.js";
 import { createZoom } from "/static/components/zoom.js";
 import { toast } from "/static/components/toast.js";
 import { pushHelp } from "/static/components/help.js";
+import { NONE_LEFT, FAR_LEFT } from "/static/components/photo-grid.js";
 
 export { CATEGORY_LABELS } from "/static/components/labels.js";
 
@@ -157,7 +158,7 @@ export function openViewer({ mode = "single", items, index = 0, onDecide, onInde
       renderSide();
       if (ok && autoAdvance && mode === "single" && (kind === "keep" || kind === "discard")) {
         const n = await findNext(at);
-        if (!closed && i === at) { if (n >= 0) go(n); else toast("Tidak ada lagi foto yang belum diputuskan di daftar ini."); }
+        if (!closed && i === at) { if (n >= 0) go(n); else if (n === -1) toast(NONE_LEFT); else if (n === -2) toast(FAR_LEFT); }
       }
       return ok;
     } finally { working = false; }

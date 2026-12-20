@@ -28,8 +28,8 @@ const SEEN_DELAY_MS = 1000;
 const SIZES = [100, 150, 220]; // slider value -> minimum column width in px (0 = rapat, 2 = lega)
 const VIEWS = [["all", "Semua"], ["unseen", "Belum dilihat"], ["seen", "Sudah dilihat"], ["keep", "Disimpan"], ["discard", "Dibuang"]];
 const SORTS = [["score", "Terburuk dulu"], ["newest", "Terbaru"], ["oldest", "Terlama"]];
-const EMPTY = { all: "Tidak ada foto di kategori ini.", unseen: "Semua foto di sini sudah dibuka atau diputuskan.",
-  seen: "Belum ada foto yang dibuka di layar penuh tanpa diputuskan.", keep: "Belum ada yang disimpan.", discard: "Belum ada yang dibuang." };
+const EMPTY = { all: "Tidak ada foto di kategori ini.", unseen: "Semua foto di sini sudah dilihat atau diputuskan.",
+  seen: "Belum ada foto yang sudah dilihat tanpa diputuskan.", keep: "Belum ada yang disimpan.", discard: "Belum ada yang dibuang." };
 const PREF_KEY = `ab.grid.${category}`;
 // Categories the AI fills: the grid offers "most uncertain guess first" (spec 12.3).
 const AI_SORT_CATEGORIES = new Set(["dokumen-identitas", "dokumen-keuangan", "dokumen-kertas", "download-meme", "screenshot"]);
@@ -123,7 +123,6 @@ const bar = mountStatusBar(root, {
   category, mode: "grid", label,
   hints: [["S", "simpan"], ["D", "buang"], ["A", "netral"], ["Backspace", "batalkan"], ["Spasi", "layar penuh"], ["?", "semua tombol"]],
   beforeApply: async () => {
-    decider.forgetLast(); // applied decisions can no longer be undone with Backspace
     if (await flushSeen()) return true;
     toast("Tidak bisa mengirim daftar foto yang sudah dilihat. Coba lagi sebentar.", { kind: "error" });
     return false;
@@ -167,7 +166,6 @@ function showInspector() {
 
 async function reload() {
   flushSeen(); // queued ids keep their dot and still reach the server
-  decider.forgetLast();
   toolbar.setActive(view);
   refreshCounts();
   await grid.reload({ sort, view, ...filters.value });
