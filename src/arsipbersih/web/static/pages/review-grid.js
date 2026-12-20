@@ -1,6 +1,7 @@
 // Review grid page: wires the toolbar, the photo grid, the inspector, the fullscreen viewer and
-// the status bar together. "Seen" comes only from the fullscreen viewer (D-033, D-039).
-import { el } from "/static/core/api.js";
+// the status bar together. "Seen" = opened in the fullscreen viewer, or passed over by the keyboard
+// focus without a decision (D-033, D-061).
+import { api, el } from "/static/core/api.js";
 import { load, save } from "/static/core/storage.js";
 import { bindKeys } from "/static/core/keys.js";
 import { fmtNum } from "/static/core/format.js";
@@ -13,6 +14,7 @@ import { mountToolbar } from "/static/components/toolbar.js";
 import { mountStatusBar } from "/static/components/statusbar.js";
 import { createPhotoGrid } from "/static/components/photo-grid.js";
 import { createGridViewer } from "/static/components/grid-viewer.js";
+import { mountGridFilters, cleanFilter, NO_FILTER } from "/static/components/grid-filters.js";
 import { createDecider, BULK_LABEL } from "/static/pages/review-grid-decide.js";
 
 const main = document.getElementById("rv-main");
@@ -25,6 +27,7 @@ const SEEN_CHUNK = 1000;
 const SEEN_DELAY_MS = 1000;
 const SIZES = [100, 150, 220]; // slider value -> minimum column width in px (0 = rapat, 2 = lega)
 const VIEWS = [["all", "Semua"], ["unseen", "Belum dilihat"], ["seen", "Sudah dilihat"], ["keep", "Disimpan"], ["discard", "Dibuang"]];
+const SORTS = [["score", "Terburuk dulu"], ["newest", "Terbaru"], ["oldest", "Terlama"]];
 const EMPTY = { all: "Tidak ada foto di kategori ini.", unseen: "Semua foto di sini sudah dibuka atau diputuskan.",
   seen: "Belum ada foto yang dibuka di layar penuh tanpa diputuskan.", keep: "Belum ada yang disimpan.", discard: "Belum ada yang dibuang." };
 const PREF_KEY = `ab.grid.${category}`;
@@ -34,18 +37,23 @@ const AI_SORT_CATEGORIES = new Set(["dokumen-identitas", "dokumen-keuangan", "do
 const NO_BULK = category === "dokumen-identitas";
 const NO_BULK_TEXT = "Buang massal dimatikan di kategori Identitas. Cek tebakan satu per satu, lalu tekan D per foto.";
 
-// --- preferences (view only; per category): size, captions, inspector ----------------------
+// --- preferences (view only; per category): size, captions, inspector, status, order, filters --
 
-const prefs = { size: 1, captions: false, inspector: false };
+const sortChoices = [...SORTS, ...(AI_SORT_CATEGORIES.has(category) ? [["ai_doubt", "Paling ragu dulu"]] : [])];
+const prefs = { size: 1, captions: false, inspector: false, view: "all", sort: "score", filter: { ...NO_FILTER } };
 {
   const raw = load("local", PREF_KEY);
   if (raw && SIZES[raw.size] !== undefined) prefs.size = raw.size;
   if (raw && typeof raw.captions === "boolean") prefs.captions = raw.captions;
   if (raw && typeof raw.inspector === "boolean") prefs.inspector = raw.inspector;
+  if (raw && VIEWS.some(([v]) => v === raw.view)) prefs.view = raw.view;
+  const sortRaw = raw && raw.sort === "date" ? "oldest" : raw && raw.sort; // "date" was the old name
+  if (sortChoices.some(([v]) => v === sortRaw)) prefs.sort = sortRaw;
+  prefs.filter = cleanFilter(raw && raw.filter);
 }
 const savePrefs = () => save("local", PREF_KEY, prefs);
 
-let view = "all", sort = "score", busy = false;
+let view = prefs.view, sort = prefs.sort, autoAdvance = true;
 
 function fail(err) { toast(err && err.message ? err.message : String(err), { kind: "error" }); }
 
@@ -53,6 +61,9 @@ function fail(err) { toast(err && err.message ? err.message : String(err), { kin
 
 let seenSent = false;
 const seenQ = createSeenQueue({ chunk: SEEN_CHUNK, delayMs: SEEN_DELAY_MS, onSent: () => { seenSent = true; } });
+
+// The keyboard focus left `item`: without a decision it counts as seen (D-061).
+function leave(item) { if (!item.decision) queueSeen(item); }
 
 function queueSeen(item) {
   if (!item || item.seen || !seenQ.add(item.unit_id)) return;
@@ -72,10 +83,18 @@ function flushSeen() {
 
 const inspEl = el("aside", { class: "inspector grid-inspector", "aria-label": "Info foto" });
 const insp = createInspectorLoader(inspEl, { onError: fail });
+const filters = mountGridFilters({ value: prefs.filter, onChange: (v) => { prefs.filter = v; savePrefs(); reload().catch(fail); } });
+
+function emptyText(v) {
+  if (!filters.isActive()) return EMPTY[v];
+  return el("span", {}, "Tidak ada foto yang cocok dengan filter.", el("button", { type: "button", class: "btn btn-secondary grid-empty-reset",
+    onclick: () => { filters.setValue(NO_FILTER); prefs.filter = filters.value; savePrefs(); reload().catch(fail); } }, "Hapus filter"));
+}
+
 const grid = createPhotoGrid({
-  category, scroller, emptyText: (v) => EMPTY[v], onError: fail,
-  onActivate: (item) => decide(item.unit_id, item.decision === "keep" ? null : "keep"),
+  category, scroller, emptyText, onError: fail,
   onOpen: (i) => viewer.open(i),
+  onLeave: leave,
   onFocus: () => showInspector(),
   onAppend: (fresh) => viewer.append(fresh),
 });
@@ -83,12 +102,12 @@ const grid = createPhotoGrid({
 const helpText = main.dataset.help || "";
 const toolbar = mountToolbar(root, {
   title: label,
-  segments: VIEWS.map(([value, text]) => ({ value, label: text })),
+  status: { value: view, options: VIEWS.map(([value, text]) => ({ value, label: text })) },
   active: view,
-  onSegment: (v) => { view = v; reload().catch(fail); },
-  sort: { value: sort, options: [{ value: "score", label: "Terburuk dulu" }, { value: "date", label: "Tanggal" },
-    ...(AI_SORT_CATEGORIES.has(category) ? [{ value: "ai_doubt", label: "Paling ragu dulu" }] : [])] },
-  onSort: (v) => { sort = v; reload().catch(fail); },
+  onStatus: (v) => { view = v; prefs.view = v; savePrefs(); reload().catch(fail); },
+  filters: [filters.el],
+  sort: { value: sort, options: sortChoices.map(([value, text]) => ({ value, label: text })) },
+  onSort: (v) => { sort = v; prefs.sort = v; savePrefs(); reload().catch(fail); },
   size: { value: prefs.size, max: SIZES.length - 1 },
   onSize: (v) => { prefs.size = v; savePrefs(); applySize(); },
   captions: prefs.captions,
@@ -102,13 +121,14 @@ root.classList.add("grid-root");
 root.append(el("div", { class: "grid-layout" }, grid.el, inspEl));
 const bar = mountStatusBar(root, {
   category, mode: "grid", label,
-  hints: [["S", "simpan"], ["D", "buang"], ["Enter", "lanjut"], ["Spasi", "layar penuh"], ["?", "semua tombol"]],
+  hints: [["S", "simpan"], ["D", "buang"], ["A", "netral"], ["Backspace", "batalkan"], ["Spasi", "layar penuh"], ["?", "semua tombol"]],
   beforeApply: async () => {
+    decider.forgetLast(); // applied decisions can no longer be undone with Backspace
     if (await flushSeen()) return true;
     toast("Tidak bisa mengirim daftar foto yang sudah dilihat. Coba lagi sebentar.", { kind: "error" });
     return false;
   },
-  onApplied: () => { reload().catch(fail); },
+  onApplied: () => { decider.forgetLast(); loadYears().finally(() => reload().catch(fail)); },
 });
 
 function applySize() {
@@ -147,9 +167,19 @@ function showInspector() {
 
 async function reload() {
   flushSeen(); // queued ids keep their dot and still reach the server
+  decider.forgetLast();
   toolbar.setActive(view);
   refreshCounts();
-  await grid.reload({ sort, view });
+  await grid.reload({ sort, view, ...filters.value });
+}
+
+// The years offered by the Tanggal dropdown; an option that vanished (all moved on) resets itself.
+async function loadYears() {
+  try {
+    const y = await api("GET", `/api/review/grid/${encodeURIComponent(category)}/years`);
+    if (filters.setYears(y)) { prefs.filter = filters.value; savePrefs(); return true; }
+  } catch (_) { /* the dropdown keeps its previous options */ }
+  return false;
 }
 
 // --- decisions (review-grid-decide.js) ------------------------------------------------------
@@ -157,6 +187,7 @@ async function reload() {
 const decider = createDecider({
   category, grid, bar, toolbar, insp, viewer: () => viewer, scroller,
   noBulk: NO_BULK ? NO_BULK_TEXT : null, onChanged: changed, showInspector, onFail: fail,
+  autoAdvance: () => autoAdvance && view !== "keep" && view !== "discard", // decided-only lists: nothing to hop to
 });
 const { decide, changeGroup } = decider;
 
@@ -165,12 +196,15 @@ function changed() { bar.refresh(); refreshCounts(); }
 // Enter only moves on; it never changes or clears a decision.
 function nextPhoto() { if (grid.focus < grid.items.length - 1) grid.setFocus(grid.focus + 1); }
 
-function decideFocused(decision) { const it = grid.focused(); if (it) decide(it.unit_id, decision); }
+// S/D: one decision for the photo focused right now, then on to the next undecided one (D-063).
+function decideFocused(decision) { const it = grid.focused(); if (it) decider.decideAndAdvance(it.unit_id, decision); }
+function neutralFocused() { const it = grid.focused(); if (it) decide(it.unit_id, null); }
 
 // --- fullscreen viewer ---------------------------------------------------------------------
 
 const viewer = createGridViewer({
   category, grid, onError: fail, onChangeGroup: changeGroup,
+  autoAdvance: () => autoAdvance && view !== "keep" && view !== "discard", onUndo: () => decider.undoLast(),
   onDecide: async (unitId, decision) => {
     if (bar.applying) { toast(decider.BUSY_APPLY); return false; }
     return decide(unitId, decision);
@@ -188,8 +222,10 @@ const gridKeys = {
   ArrowDown: () => grid.setFocus(Math.min(grid.items.length - 1, grid.focus + grid.columns())),
   s: () => decideFocused("keep"),
   d: (ev) => { if (ev && ev.shiftKey) decider.bulkDiscardOnScreen().catch(fail); else decideFocused("discard"); },
+  a: neutralFocused,
+  Backspace: () => { decider.undoLast().catch(fail); },
   Enter: nextPhoto,
-  " ": () => viewer.open(grid.focus),
+  " ": () => { if (!decider.busy) viewer.open(grid.focus); },
   i: () => toggleInspector(),
   n: () => toggleCaptions(),
 };
@@ -198,12 +234,14 @@ window.addEventListener("pagehide", () => { unbindGrid(); unbindGrid = () => {};
 window.addEventListener("pageshow", (ev) => { if (ev.persisted) unbindGrid = bindKeys(gridKeys); });
 
 registerHelp([
-  { title: "Review grid", keys: [["S", "Simpan foto terpilih"], ["D", "Buang foto terpilih"],
-    ["Enter", "Lanjut ke foto berikutnya"], ["Shift+D", NO_BULK ? NO_BULK_TEXT : BULK_LABEL],
-    ["Spasi", "Layar penuh (juga klik ganda)"], ["← → ↑ ↓", "Pindah foto"], ["I", "Buka/tutup panel info"],
+  { title: "Review grid", keys: [["S", "Simpan foto terpilih, lalu ke foto berikutnya yang belum diputuskan"],
+    ["D", "Buang foto terpilih, lalu ke foto berikutnya yang belum diputuskan"],
+    ["A", "Kembalikan foto terpilih ke belum diputuskan"], ["Backspace", "Batalkan keputusan terakhir (satu langkah)"],
+    ["Enter", "Lanjut ke foto berikutnya (tanpa keputusan)"], ["Shift+D", NO_BULK ? NO_BULK_TEXT : BULK_LABEL],
+    ["Spasi", "Layar penuh (juga klik ganda)"], ["← → ↑ ↓", "Pindah foto (satu klik juga hanya menyorot)"], ["I", "Buka/tutup panel info"],
     ["N", "Tampilkan/sembunyikan nama file"], ["?", "Bantuan ini"]] },
   { title: "Penanda", keys: [
-    ["●", "Titik = sudah dibuka di layar penuh. Tetap di review saat Terapkan, kecuali kamu simpan atau buang."],
+    ["●", "Titik = sudah dilihat: dibuka di layar penuh atau dilewati sorotan. Tetap di review saat Terapkan, kecuali kamu simpan atau buang."],
     ["✓", "Disimpan: pindah ke Arsip saat Terapkan."],
     ["✕", "Dibuang (foto redup): pindah ke Sampah saat Terapkan, bisa dibatalkan di Riwayat."]] },
 ]);
@@ -213,4 +251,8 @@ registerHelp([
 applySize();
 grid.setCaptions(prefs.captions);
 toggleInspector(prefs.inspector);
-reload().catch(fail);
+// The setting and the years first, so the first list already has the right filter and hop rule.
+Promise.all([
+  api("GET", "/api/settings").then((s) => { autoAdvance = s.review_auto_advance !== false; }).catch(() => {}),
+  loadYears(),
+]).finally(() => reload().catch(fail));

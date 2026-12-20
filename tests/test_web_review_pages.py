@@ -125,7 +125,7 @@ def test_grid_counts_seen_only_in_the_viewer(web):
     assert "Buang yang belum disimpan di layar ini" in js
     assert "/api/review/decisions" in js
     assert "Shift+D" in js
-    assert "Titik = sudah dibuka di layar penuh." in js
+    assert "Titik = sudah dilihat: dibuka di layar penuh" in js
     dwell = web.get("/static/components/seen-dwell.js").text
     assert "createSeenTracker" not in dwell
 
