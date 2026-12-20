@@ -3,6 +3,11 @@ from __future__ import annotations
 from arsipbersih.db import new_id, open_db
 
 
+
+def _grid_js(web):
+    """The grid page and its decisions module (split to stay under the 320-line limit)."""
+    return web.get("/static/pages/review-grid.js").text + web.get("/static/pages/review-grid-decide.js").text
+
 def _make_group(root, kind="duplikat-persis"):
     conn = open_db(root)
     try:
@@ -94,7 +99,7 @@ def test_grid_page_loads_new_modules(web):
 def test_grid_page_uses_v2_components(web):
     r = web.get("/review/burem")
     assert "/static/pages/review-grid.js" in r.text
-    js = web.get("/static/pages/review-grid.js").text
+    js = _grid_js(web)
     for mod in ("components/statusbar.js", "components/photo-grid.js", "components/toolbar.js"):
         assert mod in js
     assert "components/thumb.js" in web.get("/static/components/photo-grid.js").text  # cells via the grid
@@ -113,7 +118,7 @@ def test_grid_page_uses_v2_components(web):
 
 
 def test_grid_counts_seen_only_in_the_viewer(web):
-    js = web.get("/static/pages/review-grid.js").text
+    js = _grid_js(web)
     assert "createSeenTracker" not in js
     assert "queueSeenIfShown" not in js
     assert "createSeenQueue" in js
@@ -192,7 +197,7 @@ def test_group_page_uses_compare_components(web, root):
 
 
 def test_grid_js_has_change_group_and_doubt_sort(web):
-    grid = web.get("/static/pages/review-grid.js").text
+    grid = _grid_js(web)
     assert "ai_doubt" in grid
     assert "Paling ragu dulu" in grid
     assert "/api/review/ai-group" in grid
