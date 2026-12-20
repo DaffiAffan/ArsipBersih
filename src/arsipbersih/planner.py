@@ -263,10 +263,14 @@ def _build_move(
     u: sqlite3.Row,
     dst_dir: str,
     to_location: str,
+    files_by_unit: dict[str, list] | None = None,
 ) -> UnitMove | None:
-    rows = conn.execute(
-        "select id, rel_path from files where unit_id=?", (u["id"],)
-    ).fetchall()
+    if files_by_unit is not None:
+        rows = files_by_unit.get(u["id"], [])
+    else:
+        rows = conn.execute(
+            "select id, rel_path from files where unit_id=?", (u["id"],)
+        ).fetchall()
     files = sorted(rows, key=lambda r: (r["id"] != u["primary_file_id"], r["rel_path"]))
     if not files:
         return None
@@ -280,9 +284,9 @@ def _build_move(
     )
 
 
-def _try_build(conn, reserver, u, dst_dir, loc, skipped) -> UnitMove | None:
+def _try_build(conn, reserver, u, dst_dir, loc, skipped, files_by_unit=None) -> UnitMove | None:
     try:
-        return _build_move(conn, reserver, u, dst_dir, loc)
+        return _build_move(conn, reserver, u, dst_dir, loc, files_by_unit)
     except (ValueError, RuntimeError) as err:
         if skipped is not None:
             skipped.append((u["id"], str(err)))
@@ -351,6 +355,10 @@ def plan_rapikan(
         " order by pf.orig_rel_path, u.id"
     ).fetchall()
     reserver = NameReserver(root, conn)
+    # One query for every unit's files instead of one per unit (25k units on HP 1).
+    files_by_unit: dict[str, list] = {}
+    for r in conn.execute("select id, rel_path, unit_id from files where unit_id is not null"):
+        files_by_unit.setdefault(r["unit_id"], []).append(r)
     moves: list[UnitMove] = []
     for u in rows:
         if u["id"] in incomplete:
@@ -370,7 +378,7 @@ def plan_rapikan(
             # it can change after compute_plans (classify --head, owner correction).
             dst_dir = _review_dir(u, REVIEW_DIR, cat)
             loc = "review"
-        m = _try_build(conn, reserver, u, dst_dir, loc, skipped)
+        m = _try_build(conn, reserver, u, dst_dir, loc, skipped, files_by_unit)
         if m:
             moves.append(m)
     archived = conn.execute(
@@ -385,7 +393,7 @@ def plan_rapikan(
             if skipped is not None:
                 skipped.append((u["id"], _missing_reason(incomplete[u["id"]])))
             continue
-        m = _try_build(conn, reserver, u, dst_dir, "archive", skipped)
+        m = _try_build(conn, reserver, u, dst_dir, "archive", skipped, files_by_unit)
         if m:
             m.reason = REDATED_REASON
             moves.append(m)

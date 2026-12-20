@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import posixpath
 import threading
 import time
@@ -22,7 +21,7 @@ from .events import EventSummary, run_events
 from .grouping import run_grouping
 from .hashing import run_hashing
 from .inventory import InventoryResult, run_inventory
-from .layout import REVIEW_DIR, SOURCE_DIR, long_path, to_abs
+from .layout import REVIEW_DIR, SOURCE_DIR
 from .metadata import ExifToolUnavailable, run_metadata
 from .mover import (
     BatchResult,
@@ -330,13 +329,11 @@ def summarize_rapikan(conn, root: Path) -> RapikanSummary:
     review_units: dict[str, int] = {}
     review_bytes: dict[str, int] = {}
     by_reason: dict[str, list[int]] = {}
+    # Sizes from the scan, not one stat per file: this summary is only an estimate, and
+    # tens of thousands of stats on a cold disk kept the Rencana page empty for a minute.
+    sizes = {r[0]: r[1] or 0 for r in conn.execute("select id, size from files")}
     for um in moves:
-        size = 0
-        for fm in um.files:
-            try:
-                size += os.stat(long_path(to_abs(root, fm.src_rel))).st_size
-            except OSError:
-                pass
+        size = sum(sizes.get(fm.file_id, 0) for fm in um.files)
         if um.reason:
             acc = by_reason.setdefault(um.reason, [0, 0])
             acc[0] += 1
