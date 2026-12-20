@@ -142,6 +142,24 @@ def test_accept_suggestions_keeps_explicit_discard_on_keeper(group_db):
     assert _decision_map(conn) == {keeper: "discard", other: "discard"}
 
 
+def test_accept_suggestions_never_rewrites_applied_decision(group_db):
+    conn, root, gid, keeper, other = group_db("mirip-beruntun")
+    record(conn, other, "keep")
+    with conn:
+        conn.execute("update decisions set applied=1 where unit_id=?", (other,))
+        conn.execute("update units set location='archive' where id=?", (other,))
+    assert accept_suggestions(conn, [gid]) == [keeper]
+    row = conn.execute("select decision, applied from decisions where unit_id=?", (other,)).fetchone()
+    assert tuple(row) == ("keep", 1)
+
+
+def test_accept_suggestions_skips_trash(group_db):
+    conn, root, gid, keeper, other = group_db("mirip-beruntun")
+    with conn:
+        conn.execute("update units set location='trash' where id=?", (other,))
+    assert accept_suggestions(conn, [gid]) == [keeper]
+
+
 def test_purge_requires_matching_totals(review_db):
     conn, root, (a, b, c) = review_db("burem")
     [record(conn, u, "discard") for u in (a, b, c)]; apply_category(conn, root, "burem")

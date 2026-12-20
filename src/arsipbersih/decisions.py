@@ -170,9 +170,9 @@ def mark_seen(conn: sqlite3.Connection, unit_ids: list[str]) -> None:
 
 
 def accept_suggestions(conn: sqlite3.Connection, group_ids: list[str]) -> list[str]:
-    """Keeper -> keep, every other member -> discard, but only for units without an
-    unapplied decision: an explicit choice the owner made and has not applied yet always
-    wins over the suggestion. Returns the ids of the units actually recorded."""
+    """Keeper -> keep, every other member -> discard, but only for units without any
+    decision (unapplied: the owner's explicit choice wins; applied: the file already moved)
+    and not in trash. Returns the ids of the units actually recorded."""
     recorded: list[str] = []
     for gid in group_ids:
         g = conn.execute(
@@ -190,10 +190,15 @@ def accept_suggestions(conn: sqlite3.Connection, group_ids: list[str]) -> list[s
             if uid != keeper:
                 wanted[uid] = "discard"
         for uid, decision in wanted.items():
-            pending = conn.execute(
-                "select 1 from decisions where unit_id=? and applied=0", (uid,)
+            # Any existing decision wins: an unapplied one is the owner's explicit choice, an
+            # applied one is history of a file that already moved (rewriting it would move a
+            # kept photo from Arsip to Sampah on the next Terapkan). Trash is never touched.
+            taken = conn.execute(
+                "select 1 from decisions where unit_id=?"
+                " union all select 1 from units where id=? and location='trash'",
+                (uid, uid),
             ).fetchone()
-            if pending is not None:
+            if taken is not None:
                 continue
             record(conn, uid, decision)
             recorded.append(uid)
