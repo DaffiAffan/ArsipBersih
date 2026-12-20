@@ -79,6 +79,10 @@ def _validate(name: str, v):
         return v.strip()
     if name == "generic_folders":
         return _clean_folders(v)
+    if name == "review_auto_advance":
+        if not isinstance(v, bool):
+            raise UserError("review_auto_advance harus benar atau salah.", 400)
+        return v
     raise UserError(f"Pengaturan tidak dikenal: {name}", 400)
 
 
@@ -111,7 +115,7 @@ def put_settings(changes: dict, conn: sqlite3.Connection = Depends(get_conn)):
     new = replace(current, **cleaned)
     save_settings_keys(conn, new, changed)
     out = _payload(load_settings(conn))  # re-read: an adoption may have changed ai_head meanwhile
-    out["rescan_needed"] = bool(changed - {"workers"})
+    out["rescan_needed"] = bool(changed - {"workers", "review_auto_advance"})
     return out
 
 

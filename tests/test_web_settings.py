@@ -104,3 +104,18 @@ def test_save_settings_keys_rejects_unknown_key(root):
         save_settings_keys(conn, Settings(), ["workers", "nope"])
     assert conn.execute("select count(*) from settings where key='workers'").fetchone()[0] == 0
     conn.close()
+
+
+def test_auto_advance_defaults_on(web):
+    assert web.get("/api/settings").json()["review_auto_advance"] is True
+
+
+def test_auto_advance_saves_without_rescan(web):
+    r = web.put("/api/settings", json={"review_auto_advance": False})
+    assert r.status_code == 200 and r.json()["rescan_needed"] is False
+    assert web.get("/api/settings").json()["review_auto_advance"] is False
+
+
+def test_auto_advance_rejects_non_bool(web):
+    assert web.put("/api/settings", json={"review_auto_advance": "ya"}).status_code == 400
+    assert web.put("/api/settings", json={"review_auto_advance": 1}).status_code == 400
