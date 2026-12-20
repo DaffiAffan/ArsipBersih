@@ -15,28 +15,70 @@ const LEFT_REVIEW_TEXT = "Tidak masuk kategori review mana pun lagi. Foto ini pi
 
 // grid, bar, toolbar, insp: the page's parts; viewer(): the fullscreen viewer (created later);
 // scroller: the scrolling box; noBulk: text when the bulk discard is off here (else null);
-// onChanged(): counts changed; showInspector(): repaint the info panel; onFail(err).
-export function createDecider({ category, grid, bar, toolbar, insp, viewer, scroller, noBulk, onChanged, showInspector, onFail }) {
+// onChanged(): counts changed; showInspector(): repaint the info panel; onFail(err);
+// autoAdvance(): after S/D the focus hops to the next undecided photo (setting, D-063).
+export function createDecider({ category, grid, bar, toolbar, insp, viewer, scroller, noBulk, onChanged, showInspector, onFail,
+  autoAdvance = () => false }) {
   let busy = false;
+  let hopping = false; // saved, but the focus is still on its way to the next photo
+  let last = null; // { unitId, before }: the last decision, for Backspace (one step)
 
   function blocked() {
     if (bar.applying) { toast(BUSY_APPLY); return true; }
-    if (busy) { toast(BUSY_SAVE); return true; }
+    if (busy || hopping) { toast(BUSY_SAVE); return true; }
     return false;
   }
 
-  async function decide(unitId, decision) {
+  async function decide(unitId, decision, { record = true } = {}) {
     const item = grid.byId(unitId);
     if (!item || blocked()) return false;
     busy = true;
     try {
+      const before = item.decision || null;
       await api("POST", "/api/review/decision", { unit_id: unitId, decision });
+      if (record) last = { unitId, before };
       item.decision = decision;
       grid.repaint(item);
       if (grid.focused() === item) showInspector();
       onChanged();
       return true;
     } catch (e) { onFail(e); return false; } finally { busy = false; }
+  }
+
+  // S/D on the focused photo: save, then (setting on, focus still there) move to the next photo
+  // without a decision. Keys pressed meanwhile are refused (`hopping`), never applied elsewhere.
+  async function decideAndAdvance(unitId, decision) {
+    const item = grid.byId(unitId);
+    const ok = await decide(unitId, decision);
+    if (!ok || !item || !decision || !autoAdvance() || grid.focused() !== item) return ok;
+    hopping = true;
+    try {
+      const n = await grid.nextUndecided(item.idx);
+      if (n >= 0 && grid.focused() === item) grid.setFocus(n);
+    } catch (e) { onFail(e); } finally { hopping = false; }
+    return ok;
+  }
+
+  // Backspace: put the previous decision back (one step). The photo is focused again when loaded.
+  async function undoLast() {
+    if (!last) { toast("Belum ada keputusan yang bisa dikembalikan."); return false; }
+    const { unitId, before } = last;
+    const item = grid.byId(unitId);
+    let ok = false;
+    if (item) ok = await decide(unitId, before, { record: false });
+    else {
+      if (blocked()) return false;
+      busy = true;
+      try {
+        await api("POST", "/api/review/decision", { unit_id: unitId, decision: before });
+        ok = true;
+      } catch (e) { onFail(e); } finally { busy = false; onChanged(); }
+    }
+    if (!ok) return false;
+    last = null;
+    if (item) grid.setFocus(item.idx);
+    toast("Keputusan dikembalikan");
+    return true;
   }
 
   // Saves the owner's AI group correction; the unit is reclassified on the server (no file moves).
@@ -116,5 +158,5 @@ export function createDecider({ category, grid, bar, toolbar, insp, viewer, scro
     } finally { busy = false; onChanged(); }
   }
 
-  return { decide, changeGroup, bulkDiscardOnScreen, blocked, get busy() { return busy; }, BUSY_APPLY };
+  return { decide, decideAndAdvance, undoLast, changeGroup, bulkDiscardOnScreen, blocked, get busy() { return busy; }, BUSY_APPLY };
 }

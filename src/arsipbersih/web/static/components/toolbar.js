@@ -8,10 +8,13 @@ import { exposeHeight } from "/static/core/size-var.js";
 
 function pressed(btn, on) { btn.setAttribute("aria-pressed", String(Boolean(on))); }
 
+// status: {options, value} + onStatus(value): the view filter as a dropdown instead of `segments`;
+// filters: extra nodes placed after it (e.g. mountGridFilters().el); setSort(v) repaints the sort box.
 // sort: {options: Array<{value, label}>, value}; size: {value, max}; help: {content, storageKey}
 // (ⓘ popover, opened once per storageKey); menuItems: see attachMenu; actions: extra buttons placed
 // right after the spacer (e.g. "Ikuti saran" on the group page).
-export function mountToolbar(container, { title, countText = "", segments = [], active, onSegment,
+export function mountToolbar(container, { title, countText = "", segments = [], active, onSegment, status = null, onStatus,
+  filters = [],
   sort = null, onSort, size = null, onSize, captions = false, onCaptions, onInfo, help = null, menuItems = [], actions = [] }) {
   const count = el("span", { class: "toolbar-meta" }, countText);
   const segBtns = segments.map((s) => el("button", {
@@ -21,11 +24,19 @@ export function mountToolbar(container, { title, countText = "", segments = [], 
 
   const parts = [el("h1", { class: "toolbar-title" }, title), count];
   if (segBtns.length) parts.push(el("div", { class: "segment", role: "group", "aria-label": "Tampilkan" }, ...segBtns));
-  parts.push(el("span", { class: "toolbar-spacer" }), ...actions);
+  let statusSel = null;
+  if (status) {
+    statusSel = el("select", { class: "toolbar-select", "aria-label": "Status",
+      onchange: (e) => { current = e.target.value; e.target.blur(); onStatus(current); } },
+      ...status.options.map((o) => el("option", { value: o.value }, o.label)));
+    statusSel.value = status.value;
+    parts.push(statusSel);
+  }
+  parts.push(...filters, el("span", { class: "toolbar-spacer" }), ...actions);
 
   let sortSel = null;
   if (sort) {
-    sortSel = el("select", { class: "toolbar-select", "aria-label": "Urutan", onchange: (e) => onSort(e.target.value) },
+    sortSel = el("select", { class: "toolbar-select", "aria-label": "Urutan", onchange: (e) => { e.target.blur(); onSort(e.target.value); } },
       ...sort.options.map((o) => el("option", { value: o.value }, o.label)));
     sortSel.value = sort.value;
     parts.push(sortSel);
@@ -55,6 +66,7 @@ export function mountToolbar(container, { title, countText = "", segments = [], 
 
   function setActive(v) {
     current = v;
+    if (statusSel) statusSel.value = v;
     for (const b of segBtns) pressed(b, b.dataset.value === v);
   }
   setActive(active);
@@ -64,6 +76,7 @@ export function mountToolbar(container, { title, countText = "", segments = [], 
     el: bar,
     setCount(text) { count.textContent = text; },
     setActive,
+    setSort(v) { if (sortSel) sortSel.value = v; },
     setCaptions(on) { if (capBtn) pressed(capBtn, on); },
     setInfo(on) { if (infoBtn) pressed(infoBtn, on); },
     setSize(v) { if (sizeInput) sizeInput.value = String(v); },

@@ -11,9 +11,10 @@ function fmtScore(v) {
   return (Math.abs(n) >= 10 ? n.toFixed(1) : n.toFixed(2)).replace(".", ",");
 }
 
-// onActivate(item): single click; onOpen(index): double click; onFocus(item): focus moved;
-// onAppend(fresh): new items loaded; onError(err): request failed.
-export function createPhotoGrid({ category, scroller, emptyText, onActivate, onOpen, onFocus, onAppend, onError }) {
+// A single click only moves the focus (D-062); onOpen(index): double click; onFocus(item): focus
+// moved; onLeave(item): the focus left that item (D-061); onAppend(fresh): new items loaded;
+// onError(err): request failed.
+export function createPhotoGrid({ category, scroller, emptyText, onOpen, onFocus, onLeave = () => {}, onAppend, onError }) {
   const gridEl = el("div", { class: "photo-grid" });
   const sentinel = el("div", { class: "grid-more" });
   const root = el("div", { class: "grid-col" }, gridEl, sentinel);
@@ -25,6 +26,7 @@ export function createPhotoGrid({ category, scroller, emptyText, onActivate, onO
   let focus = 0;
   let captions = false;
   let loading = false;
+  let loadingP = null; // promise of the page being fetched
   let loadFailed = false;
   let generation = 0;
   let view = "all";
@@ -87,12 +89,8 @@ export function createPhotoGrid({ category, scroller, emptyText, onActivate, onO
     const why = [item.reason, item.score != null ? fmtScore(item.score) : null, ...extra].filter(Boolean).join(" · ");
     const cell = renderThumb(item, { caption: captions });
     cell.title = [item.name, why].filter(Boolean).join(" · ");
-    let clickTimer = null; // delay single-click so a double-click does not toggle first
-    cell.addEventListener("click", () => {
-      clearTimeout(clickTimer);
-      clickTimer = setTimeout(() => { setFocus(indexOf(item.unit_id), false); onActivate(item); }, 250);
-    });
-    cell.addEventListener("dblclick", () => { clearTimeout(clickTimer); onOpen(indexOf(item.unit_id)); });
+    cell.addEventListener("click", () => setFocus(indexOf(item.unit_id), false));
+    cell.addEventListener("dblclick", () => onOpen(indexOf(item.unit_id)));
     cells.set(item.unit_id, cell);
     watchThumb(cell, cell.querySelector("img"), item);
     if (thumbObserver) thumbObserver.observe(cell);
@@ -109,6 +107,7 @@ export function createPhotoGrid({ category, scroller, emptyText, onActivate, onO
     focus = i;
     if (prev) repaint(prev);
     repaint(items[focus]);
+    if (prev && prev !== items[focus]) onLeave(prev);
     const cell = cells.get(items[focus].unit_id);
     if (scroll && cell && cell.scrollIntoView) cell.scrollIntoView({ block: "nearest" });
     if (i >= items.length - 24) loadMore();
@@ -126,8 +125,15 @@ export function createPhotoGrid({ category, scroller, emptyText, onActivate, onO
     } }, "Coba lagi"));
   }
 
-  async function loadMore() {
-    if (loading || loadFailed || next >= order.length) return;
+  // Resolves when the page being fetched (or the one it starts) is drawn.
+  function loadMore() {
+    if (loading) return loadingP;
+    if (loadFailed || next >= order.length) return Promise.resolve();
+    loadingP = fetchPage();
+    return loadingP;
+  }
+
+  async function fetchPage() {
     loading = true;
     const gen = generation;
     try {
@@ -150,8 +156,23 @@ export function createPhotoGrid({ category, scroller, emptyText, onActivate, onO
         && sentinel.getBoundingClientRect().top < window.innerHeight + 600) loadMore();
   }
 
-  // Takes a fresh snapshot of the tab and draws its first page.
-  async function reload({ sort, view: v }) {
+  // The first item after index `from` without a decision, loading further pages when needed;
+  // -1 when there is none (or the list was reloaded meanwhile).
+  async function nextUndecided(from) {
+    const gen = generation;
+    for (let j = from + 1; ; j += 1) {
+      while (j >= items.length) {
+        if (loadFailed || next >= order.length) return -1;
+        await loadMore();
+        if (gen !== generation) return -1;
+        if (j >= items.length && (loadFailed || next >= order.length)) return -1;
+      }
+      if (!items[j].decision) return j;
+    }
+  }
+
+  // Takes a fresh snapshot of the tab and draws its first page. `filters` = { kind, from, to, undated }.
+  async function reload({ sort, view: v, ...filters }) {
     generation += 1;
     const gen = generation;
     view = v;
@@ -163,7 +184,11 @@ export function createPhotoGrid({ category, scroller, emptyText, onActivate, onO
     gridEl.replaceChildren();
     sentinel.textContent = "Memuat…";
     try {
-      const snap = await api("GET", `/api/review/grid/${encodeURIComponent(category)}/order?sort=${sort}&view=${v}`);
+      const q = new URLSearchParams({ sort, view: v });
+      if (filters.kind && filters.kind !== "all") q.set("kind", filters.kind);
+      if (filters.undated) q.set("undated", "1");
+      else { if (filters.from) q.set("from", filters.from); if (filters.to) q.set("to", filters.to); }
+      const snap = await api("GET", `/api/review/grid/${encodeURIComponent(category)}/order?${q}`);
       if (gen !== generation) return false;
       order = snap.unit_ids;
     } catch (e) {
@@ -230,7 +255,7 @@ export function createPhotoGrid({ category, scroller, emptyText, onActivate, onO
     focused: () => items[focus],
     byId: (id) => byId.get(id),
     cell: (id) => cells.get(id),
-    indexOf, repaint, setFocus, columns, loadMore, reload, remove, onScreen,
+    indexOf, repaint, setFocus, columns, loadMore, nextUndecided, reload, remove, onScreen,
     setSize(px) { gridEl.style.setProperty("--cell-min", `${px}px`); },
     setCaptions(on) { captions = on; for (const it of items) repaint(it); },
   };

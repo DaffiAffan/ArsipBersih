@@ -15,3 +15,10 @@
 .toolbar-size { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--color-text-muted); font-size: var(--text-sm); }
 .toolbar-size input[type=range] { width: var(--range-width); accent-color: var(--color-accent); }
 .toolbar .btn[aria-pressed="true"] { background: var(--color-surface-2); color: var(--color-text); }
+/* Filter review grid (grid-filters.js): Jenis dan Tanggal ikut mengalir di baris bilah alat. */
+.toolbar-filters { display: contents; }
+.toolbar-select.is-filtered { border-color: var(--color-accent); color: var(--color-accent); }
+.grid-range { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); font-size: var(--text-sm); color: var(--color-text-muted); }
+.grid-range[hidden] { display: none; }
+.grid-range label { display: inline-flex; align-items: center; gap: var(--space-1); }
+.grid-empty-reset { display: block; margin: var(--space-3) auto 0; }

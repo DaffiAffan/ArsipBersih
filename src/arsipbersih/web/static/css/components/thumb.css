@@ -15,6 +15,13 @@
 .thumb.is-keep .thumb-mark { background: var(--color-keep); color: var(--color-on-keep); }
 .thumb.is-discard .thumb-mark { background: var(--color-danger); color: var(--color-on-danger); }
 .thumb.is-seen .thumb-mark:empty { top: var(--space-2); right: var(--space-2); width: 8px; height: 8px; background: var(--color-accent); }
+/* Penanda video (D-064): chip kecil kiri atas, jauh dari tanda Simpan/Buang (kanan atas) dan strip nama. */
+.thumb-video {
+  position: absolute; top: var(--space-1); left: var(--space-1); max-width: calc(100% - 40px);
+  padding: 1px var(--space-2); border-radius: var(--radius-sm); white-space: nowrap;
+  font-size: var(--text-xs); line-height: 1.5; font-variant-numeric: tabular-nums;
+  background: var(--scrim-photo); color: var(--color-text);
+}
 /* Strip nama file (N): menimpa bagian bawah foto, ukuran sel tidak berubah (D-040). */
 .thumb-caption {
   position: absolute; left: 0; right: 0; bottom: 0; display: flex; gap: var(--space-2); align-items: baseline;
