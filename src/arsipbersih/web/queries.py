@@ -300,7 +300,7 @@ _GRID_COLS = "b.*, fl.score, fl.reason, pf.rel_path as primary_rel_path, pf.kind
 
 def month_start(month: str) -> str:
     """'YYYY-MM' -> 'YYYY-MM-01'. Raises ValueError on any other shape."""
-    if not re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", month):
+    if not re.fullmatch(r"[0-9]{4}-(0[1-9]|1[0-2])", month):
         raise ValueError(month)
     return f"{month}-01"
 

@@ -548,6 +548,8 @@ def test_grid_order_rejects_bad_filters(web, review_units):
     for q in ("kind=x", "sort=x", "from=2023-13", "from=2023-07&to=2023-06", "undated=1&from=2023-01"):
         assert web.get(base + q).status_code == 400, q
     assert web.get(base + "kind=video&from=2023-01&to=2023-12").status_code == 200
+    assert web.get(base + "undated=1").json()["total"] == 1
+    assert web.get(base + "from=2023-01").json()["total"] == 0
 
 
 def test_grid_order_accepts_old_date_sort(web, review_units):

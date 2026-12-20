@@ -110,7 +110,7 @@ function build() {
     el("label", { class: "field" }, el("span", {}, "Folder bawaan (satu nama per baris)"), folders)));
   autoAdvance = el("input", { type: "checkbox", name: "review_auto_advance" });
   form.append(el("fieldset", { class: "settings-section" }, el("legend", {}, "Review"),
-    el("label", { class: "field" }, autoAdvance,
+    el("label", { class: "field-check" }, autoAdvance,
       el("span", {}, "Setelah S/D, langsung ke foto berikutnya yang belum diputuskan")),
     el("p", { class: "muted section-note" }, "Kalau dimatikan, sorotan tetap di foto yang baru diputuskan.")));
   tz = el("input", { type: "text", name: "timezone", class: "input" });
