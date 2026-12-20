@@ -281,7 +281,7 @@ async function moveGroup(step, atEnd = null) {
 const keyMap = {
   ArrowUp: () => moveGroup(-1), ArrowDown: () => moveGroup(1),
   ArrowLeft: () => setMember(mfocus - 1), ArrowRight: () => setMember(mfocus + 1),
-  s: () => decide(mfocus, "keep"), d: (ev) => { if (!(ev && ev.shiftKey)) decide(mfocus, "discard"); },
+  s: () => decide(mfocus, "keep"), a: () => decide(mfocus, null), d: (ev) => { if (!(ev && ev.shiftKey)) decide(mfocus, "discard"); },
   Enter: () => acceptActive(), " ": () => openFull(), z: () => toggleZoom(), i: () => toggleInfo(),
 };
 let unbindKeys = bindKeys(keyMap);
@@ -291,6 +291,7 @@ window.addEventListener("pageshow", (ev) => { if (ev.persisted) unbindKeys = bin
 registerHelp([
   { title: "Review grup", keys: [["↑ ↓", "Grup sebelumnya / berikutnya (di ujung daftar memuat grup berikutnya)"],
     ["← →", "Pindah foto di grup"], ["S", "Simpan foto terpilih"], ["D", "Buang foto terpilih"],
+    ["A", "Kembalikan foto terpilih ke belum diputuskan"],
     ["Enter", "Ikuti saran untuk grup ini, lalu ke grup berikutnya"], ["Spasi", "Layar penuh (banding dengan yang disarankan disimpan)"],
     ["Z", "Zoom bareng: semua foto di grup di-zoom dan digeser serentak"], ["I", "Buka/tutup panel info"], ["?", "Bantuan ini"]] },
   { title: "Penanda", keys: [["Saran: simpan", "Hanya saran. Foto tetap terang sampai kamu memutuskan."],
