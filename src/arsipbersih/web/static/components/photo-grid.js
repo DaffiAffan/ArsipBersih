@@ -206,6 +206,7 @@ export function createPhotoGrid({ category, scroller, emptyText, onOpen, onFocus
     }
     await loadMore();
     if (gen !== generation) return false;
+    if (!order.length) showEmpty(); // nothing to fetch, so fetchPage never draws the empty state
     if (items.length) setFocus(0, false); else onFocus(null);
     return true;
   }

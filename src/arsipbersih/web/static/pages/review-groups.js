@@ -53,7 +53,7 @@ const list = mountGroupList(layout, { kind: category, onSelect: (id) => showGrou
 layout.append(cmpEl, inspEl);
 const bar = mountStatusBar(root, {
   category, mode: "group", label,
-  hints: [["↑↓", "grup"], ["←→", "foto"], ["S", "simpan"], ["D", "buang"], ["Enter", "ikuti saran"], ["?", "semua tombol"]],
+  hints: [["↑↓", "grup"], ["A F", "foto"], ["S", "simpan"], ["D", "buang"], ["Enter", "ikuti saran"], ["?", "semua tombol"]],
   // The shown comparison is stale after Terapkan: re-read the list, then the active group.
   onApplied: () => { detailCache.clear(); list.refresh().then(() => { if (activeId) showGroup(activeId); }).catch(fail); },
 });
@@ -282,7 +282,8 @@ async function moveGroup(step, atEnd = null) {
 const keyMap = {
   ArrowUp: () => moveGroup(-1), ArrowDown: () => moveGroup(1),
   ArrowLeft: () => setMember(mfocus - 1), ArrowRight: () => setMember(mfocus + 1),
-  s: () => decide(mfocus, "keep"), a: () => decide(mfocus, null), d: (ev) => { if (!(ev && ev.shiftKey)) decide(mfocus, "discard"); },
+  a: () => setMember(mfocus - 1), f: () => setMember(mfocus + 1),
+  s: () => decide(mfocus, "keep"), r: () => decide(mfocus, null), d: (ev) => { if (!(ev && ev.shiftKey)) decide(mfocus, "discard"); },
   Enter: () => acceptActive(), " ": () => openFull(), z: () => toggleZoom(), i: () => toggleInfo(),
 };
 let unbindKeys = bindKeys(keyMap);
@@ -291,8 +292,8 @@ window.addEventListener("pageshow", (ev) => { if (ev.persisted) unbindKeys = bin
 
 registerHelp([
   { title: "Review grup", keys: [["↑ ↓", "Grup sebelumnya / berikutnya (di ujung daftar memuat grup berikutnya)"],
-    ["← →", "Pindah foto di grup"], ["S", "Simpan foto terpilih"], ["D", "Buang foto terpilih"],
-    ["A", "Kembalikan foto terpilih ke belum diputuskan"],
+    ["← → / A F", "Pindah foto di grup"], ["S", "Simpan foto terpilih"], ["D", "Buang foto terpilih"],
+    ["R", "Kembalikan foto terpilih ke belum diputuskan"],
     ["Enter", "Ikuti saran untuk grup ini, lalu ke grup berikutnya"],
     ["Spasi", "Layar penuh (banding dengan yang disarankan disimpan); setelah kontrol video diklik: putar/jeda"],
     ["Z", "Zoom bareng: semua foto di grup di-zoom dan digeser serentak"], ["I", "Buka/tutup panel info"], ["?", "Bantuan ini"]] },

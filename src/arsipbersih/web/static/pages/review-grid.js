@@ -87,7 +87,7 @@ const filters = mountGridFilters({ value: prefs.filter, onChange: (v) => { prefs
 
 function emptyText(v) {
   if (!filters.isActive()) return EMPTY[v];
-  return el("span", {}, "Tidak ada foto yang cocok dengan filter.", el("button", { type: "button", class: "btn btn-secondary grid-empty-reset",
+  return el("span", {}, "Tidak ada foto atau video yang cocok dengan filter.", el("button", { type: "button", class: "btn btn-secondary grid-empty-reset",
     onclick: () => { filters.setValue(NO_FILTER); prefs.filter = filters.value; savePrefs(); reload().catch(fail); } }, "Hapus filter"));
 }
 
@@ -121,7 +121,7 @@ root.classList.add("grid-root");
 root.append(el("div", { class: "grid-layout" }, grid.el, inspEl));
 const bar = mountStatusBar(root, {
   category, mode: "grid", label,
-  hints: [["S", "simpan"], ["D", "buang"], ["A", "netral"], ["Backspace", "batalkan"], ["Spasi", "layar penuh"], ["?", "semua tombol"]],
+  hints: [["S", "simpan"], ["D", "buang"], ["A F", "mundur/maju"], ["R", "netral"], ["Backspace", "batalkan"], ["Spasi", "layar penuh"], ["?", "semua tombol"]],
   beforeApply: async () => {
     if (await flushSeen()) return true;
     toast("Tidak bisa mengirim daftar foto yang sudah dilihat. Coba lagi sebentar.", { kind: "error" });
@@ -216,11 +216,13 @@ const viewer = createGridViewer({
 const gridKeys = {
   ArrowLeft: () => grid.setFocus(grid.focus - 1),
   ArrowRight: () => grid.setFocus(grid.focus + 1),
+  a: () => grid.setFocus(grid.focus - 1), // left hand: A back, F forward (same as the arrows)
+  f: () => grid.setFocus(grid.focus + 1),
   ArrowUp: () => grid.setFocus(Math.max(0, grid.focus - grid.columns())),
   ArrowDown: () => grid.setFocus(Math.min(grid.items.length - 1, grid.focus + grid.columns())),
   s: () => decideFocused("keep"),
   d: (ev) => { if (ev && ev.shiftKey) decider.bulkDiscardOnScreen().catch(fail); else decideFocused("discard"); },
-  a: neutralFocused,
+  r: neutralFocused,
   Backspace: () => { decider.undoLast().catch(fail); },
   Enter: nextPhoto,
   " ": () => { if (!decider.busy) viewer.open(grid.focus); },
@@ -234,9 +236,9 @@ window.addEventListener("pageshow", (ev) => { if (ev.persisted) unbindGrid = bin
 registerHelp([
   { title: "Review grid", keys: [["S", "Simpan foto terpilih, lalu ke foto berikutnya yang belum diputuskan"],
     ["D", "Buang foto terpilih, lalu ke foto berikutnya yang belum diputuskan"],
-    ["A", "Kembalikan foto terpilih ke belum diputuskan"], ["Backspace", "Batalkan keputusan terakhir (satu langkah)"],
+    ["R", "Kembalikan foto terpilih ke belum diputuskan"], ["Backspace", "Batalkan keputusan terakhir (satu langkah)"],
     ["Enter", "Lanjut ke foto berikutnya (tanpa keputusan)"], ["Shift+D", NO_BULK ? NO_BULK_TEXT : BULK_LABEL],
-    ["Spasi", "Layar penuh (juga klik ganda)"], ["← → ↑ ↓", "Pindah foto (satu klik juga hanya menyorot)"], ["I", "Buka/tutup panel info"],
+    ["Spasi", "Layar penuh (juga klik ganda)"], ["A / F", "Foto sebelumnya / berikutnya (sama dengan ← →)"], ["← → ↑ ↓", "Pindah foto (satu klik juga hanya menyorot)"], ["I", "Buka/tutup panel info"],
     ["N", "Tampilkan/sembunyikan nama file"], ["?", "Bantuan ini"]] },
   { title: "Penanda", keys: [
     ["●", "Titik = sudah dilihat: dibuka di layar penuh atau dilewati sorotan. Tetap di review saat Terapkan, kecuali kamu simpan atau buang."],

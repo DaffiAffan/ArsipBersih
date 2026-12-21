@@ -62,10 +62,10 @@ export function openViewer({ mode = "single", items, index = 0, onDecide, onInde
   const hasImage = items.flat().some((it) => it && !(it.media && it.media.kind === "video"));
   // Without onDecide (a clip opened from a link) the viewer only shows: no decision keys.
   const undoOn = Boolean(onDecide && onUndo && mode !== "compare");
-  const decideKeys = onDecide ? [["S", "simpan"], ["D", "buang"], ["A", "netral"], ...(undoOn ? [["Backspace", "batalkan"]] : [])] : [];
+  const decideKeys = onDecide ? [["S", "simpan"], ["D", "buang"], ["R", "netral"], ...(undoOn ? [["Backspace", "batalkan"]] : [])] : [];
   // Enter: compare mode follows the suggestion; grid/single mode only moves on (no decision).
   const enterKey = mode === "compare" ? [["Enter", "ikuti saran"]] : [["Enter", "lanjut"]];
-  const hintKeys = [["← →", "pindah"], ...decideKeys, ...(onDecide || mode !== "compare" ? enterKey : []),
+  const hintKeys = [["A F", "pindah"], ...decideKeys, ...(onDecide || mode !== "compare" ? enterKey : []),
     ...(hasVideo ? [["Spasi", "putar/jeda"]] : []), ["Esc", "tutup"]];
   for (const [k, t] of hintKeys) {
     if (hint.childNodes.length) hint.append(" · ");
@@ -195,9 +195,11 @@ export function openViewer({ mode = "single", items, index = 0, onDecide, onInde
   const unbind = bindKeys({
     ArrowLeft: () => go(i - 1),
     ArrowRight: () => go(i + 1),
+    a: () => go(i - 1), // left hand: A back, F forward
+    f: () => go(i + 1),
     s: () => { safeDecide(current(), "keep"); },
     d: (e) => { if (e && e.shiftKey) return; safeDecide(current(), "discard"); }, // Shift+D is a grid-only bulk action
-    a: () => { safeDecide(current(), null); }, // back to neutral
+    r: () => { safeDecide(current(), null); }, // back to neutral
     Backspace: () => { safeUndo(); },
     Enter: () => {
       if (mode === "compare") safeDecide(current(), "suggest", true);
@@ -214,8 +216,8 @@ export function openViewer({ mode = "single", items, index = 0, onDecide, onInde
   // Viewer keys for the "?" dialog (the page's own sections stay below).
   const hopText = autoAdvance && mode === "single" ? ", lalu lanjut ke foto berikutnya yang belum diputuskan" : "";
   const unhelp = pushHelp([{ title: "Layar penuh", keys: [
-    ["← →", "Foto sebelumnya / berikutnya"],
-    ...(onDecide ? [["S", `Simpan foto ini${hopText}`], ["D", `Buang foto ini${hopText}`], ["A", "Kembalikan ke belum diputuskan"],
+    ["A F / ← →", "Foto sebelumnya / berikutnya"],
+    ...(onDecide ? [["S", `Simpan foto ini${hopText}`], ["D", `Buang foto ini${hopText}`], ["R", "Kembalikan ke belum diputuskan"],
       ...(undoOn ? [["Backspace", "Batalkan keputusan terakhir"]] : [])] : []),
     mode === "compare" ? ["Enter", "Ikuti saran, lalu ke foto berikutnya"] : ["Enter", "Lanjut ke foto berikutnya"],
     ...(hasVideo ? [["Spasi", "Putar / jeda video"]] : []),
