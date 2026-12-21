@@ -20,6 +20,16 @@ def test_resolve_event(segs, expected):
     assert resolve_event(segs, G, set()) == expected
 
 
+@pytest.mark.parametrize("segs", [
+    ["DCIM", "ScreenRecorder"],
+    ["Android", "media", "com.whatsapp", "WhatsApp", "Media", "WhatsApp Video Notes"],
+    ["DCIM", "Screen recordings"],
+])
+def test_app_folders_are_never_events_even_with_an_old_saved_list(segs):
+    old_saved_list = {"dcim", "camera", "whatsapp", "media"}  # stored before these names were known
+    assert resolve_event(segs, old_saved_list, set()) == (None, None)
+
+
 def test_not_event_override_skips_segment():
     assert resolve_event(["Users", "daffi", "Bali"], G, {"users", "daffi"}) == ("Bali", None)
 

@@ -19,6 +19,15 @@ PACKAGE_DIR_RE = re.compile(
     r"^(?:[a-z][a-z0-9_]*(?:\.[a-z0-9_]+){2,}|(?:com|org|net|io|me|app)\.[a-z0-9_]+)$"
 )
 ANDROID_DIRS = frozenset({"android", "media", "data", "obb"})
+# Folders that phone apps create (Xiaomi, Samsung, WhatsApp, Telegram). Never an event, even
+# when the saved "Folder bawaan" list in Pengaturan predates them (that list lives in the DB).
+APP_DIRS = frozenset({
+    "screenrecorder", "screen recorder", "screen recordings", "screenshot", "screenshots",
+    "whatsapp video notes", "whatsapp stickers", "whatsapp documents", "whatsapp profile photos",
+    "whatsapp business images", "whatsapp business video", "whatsapp business animated gifs",
+    "telegram documents", "telegram audio", "recordings", "video editor", "video recorder",
+    "camera roll", "gallery", "miui", "samsung", "messages", "snapchat", "twitter",
+})
 
 
 def normalize_event_key(name: str) -> str:
@@ -28,7 +37,7 @@ def normalize_event_key(name: str) -> str:
 def is_generic(segment: str, generic: set[str], not_event: set[str]) -> bool:
     seg = segment.strip()
     key = normalize_event_key(seg)
-    if key in generic or key in not_event or key in ANDROID_DIRS:
+    if key in generic or key in not_event or key in ANDROID_DIRS or key in APP_DIRS:
         return True
     return bool(
         CAMERA_DIR_RE.match(seg)
