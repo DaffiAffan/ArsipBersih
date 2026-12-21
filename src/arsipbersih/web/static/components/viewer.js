@@ -46,7 +46,7 @@ const BUSY_TEXT = "Masih menyimpan keputusan sebelumnya, coba lagi sebentar.";
 // `onChangeGroup(item, grp)` (optional, single mode): the owner corrects the AI group from
 // the info panel; the caller updates `items` and calls go() when the card changes.
 // Single mode only: with `autoAdvance`, S/D then jump to the next item without a decision
-// (`nextUndecided(i) -> Promise<index|-1>`, default: look in `items`); `onUndo() -> Promise<boolean>`
+// (`nextUndecided(i) -> Promise<index|-1>`, default: look in `items`); onUndo() -> Promise<boolean>
 // backs the Backspace key (the last decision, one step).
 export function openViewer({ mode = "single", items, index = 0, onDecide, onIndex, onClose, onShown, onChangeGroup,
   autoAdvance = false, nextUndecided = null, onUndo = null }) {
