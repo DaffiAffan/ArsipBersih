@@ -1,6 +1,6 @@
 import { api, el } from "/static/core/api.js";
 import { fmtBytes, fmtNum } from "/static/core/format.js";
-import { watchJob } from "/static/components/jobbar.js";
+import { progressText, watchJob } from "/static/components/jobbar.js";
 import { confirmDialog, modalDialog } from "/static/components/dialog.js";
 import { CATEGORY_LABELS } from "/static/components/labels.js";
 import { reviewNav } from "/static/components/sidebar.js";
@@ -212,7 +212,15 @@ function showResult(st) {
 }
 
 watchJob((st) => {
-  if (st.kind !== "tidy" || !tidyJobSeen) return;
+  if (st.kind !== "tidy") return;
+  if (st.status === "running") {
+    // Also when the page was opened (or reloaded) while Rapikan runs.
+    tidyJobSeen = true;
+    $("tidy-btn").disabled = true;
+    $("tidy-hint").textContent = `Sedang merapikan${st.progress ? ` · ${progressText(st.progress)}` : "…"}`;
+    return;
+  }
+  if (!tidyJobSeen) return;
   if (st.status === "done") { tidyJobSeen = false; showResult(st); load(); reviewNav.refresh(); }
   else if (st.status === "failed") { tidyJobSeen = false; showError(st.error || "Merapikan gagal."); load(); reviewNav.refresh(); }
 });

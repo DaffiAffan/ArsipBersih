@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 
 import pytest
 
@@ -37,6 +38,15 @@ def test_inventory_labels_skips_and_counts(root, make_image):
     assert (r.added, r.non_media, r.skipped_dirs) == (2, 1, 1)
 
 
+def test_inventory_reports_a_running_count(root, make_image, monkeypatch):
+    monkeypatch.setattr("arsipbersih.inventory.PROGRESS_EVERY", 2)
+    for n in range(5):
+        make_image(root / f"Sumber/HP/IMG_{n}.jpg")
+    seen = []
+    run_inventory(open_db(root), root, lambda done, total: seen.append((done, total)))
+    assert seen == [(2, 0), (4, 0), (5, 5)]  # G10: no silent inventory on a big first scan
+
+
 def test_inventory_is_incremental(root, make_image):
     p = make_image(root / "Sumber/HP/IMG_1.jpg")
     conn = open_db(root)
@@ -52,6 +62,19 @@ def test_inventory_unicode_names(root, make_image):
     conn = open_db(root)
     run_inventory(conn, root)
     assert conn.execute("select count(*) from files").fetchone()[0] == 1
+
+
+def test_detect_kind_opens_only_ambiguous_files(root, make_image, monkeypatch):
+    jpg = make_image(root / "Sumber/HP/a.jpg")
+    heic_named_mp4 = make_image(root / "Sumber/HP/b.mp4", fmt="HEIF")
+    no_ext = make_image(root / "Sumber/HP/c")
+    opened = []
+    real_open = open
+    monkeypatch.setattr("builtins.open", lambda f, *a, **k: (opened.append(str(f)), real_open(f, *a, **k))[1])
+    assert detect_kind(jpg) is Kind.PHOTO
+    assert detect_kind(heic_named_mp4) is Kind.PHOTO  # container extension: still checked by content
+    assert detect_kind(no_ext) is Kind.PHOTO
+    assert [Path(f).name for f in opened] == ["b.mp4", "c"]  # G10: a .jpg is not opened
 
 
 def test_gif_with_ts_sync_byte_is_photo(root):

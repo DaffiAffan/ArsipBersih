@@ -1,4 +1,4 @@
-"""File kind detection by magic bytes, with extension fallback."""
+"""File kind detection: by extension where it is unambiguous, else by magic bytes with an extension fallback."""
 
 from __future__ import annotations
 
@@ -22,6 +22,13 @@ RAW_EXTS = {"cr2", "cr3", "nef", "arw", "dng", "raf", "orf", "rw2"}
 VIDEO_EXTS = {"mp4", "mov", "m4v", "3gp", "mkv", "avi", "mts", "m2ts", "webm"}
 SIDECAR_EXTS = {"xmp", "aae"}
 GOPRO_AUX_EXTS = {"lrv", "thm"}
+
+# ISO-BMFF containers hold photos (HEIF) and videos (MP4/MOV) alike, so their extension says
+# little: these are still opened. Every other known extension is trusted without opening the
+# file (G10): opening costs ~10 ms per file on Windows, ~4 minutes for one phone, and on the
+# HP 1 copy no file with such an extension turned out to be another kind.
+_CONTAINER_EXTS = {"heic", "heif", "mp4", "mov", "m4v", "3gp"}
+_TRUSTED_EXTS = (PHOTO_EXTS | RAW_EXTS | VIDEO_EXTS) - _CONTAINER_EXTS
 
 SKIP_DIRS = {".thumbnails", "cache", ".cache", "lost.dir"}
 IGNORED_NAMES = {".nomedia", "thumbs.db", "desktop.ini"}
@@ -83,6 +90,8 @@ def detect_kind(path: Path) -> Kind:
         return Kind.SIDECAR
     if ext in GOPRO_AUX_EXTS:
         return Kind.GOPRO_AUX
+    if ext in _TRUSTED_EXTS:
+        return _kind_by_ext(ext)
     try:
         with open(long_path(path), "rb") as f:
             head = f.read(32)

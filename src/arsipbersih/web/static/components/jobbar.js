@@ -1,6 +1,7 @@
 import { api, el } from "/static/core/api.js";
 import { load, save } from "/static/core/storage.js";
 import { toast } from "/static/components/toast.js";
+import { fmtNum } from "/static/core/format.js";
 
 // Scan stages in pipeline order (pipeline.STAGES) with their Indonesian names.
 export const STAGES = [
@@ -10,9 +11,16 @@ export const STAGES = [
   ["classify", "Klasifikasi"], ["events", "Acara"],
   ["dates", "Tanggal"], ["plan", "Rencana"],
 ];
-const STAGE_LABELS = Object.fromEntries(STAGES);
+// Rapikan/Terapkan stages (pipeline.rapikan) are not scan stages: kept out of the scan timeline.
+const STAGE_LABELS = { ...Object.fromEntries(STAGES), move: "Memindahkan", xmp: "Menulis tanggal (.xmp)" };
 
 export function stageLabel(stage) { return STAGE_LABELS[stage] || stage; }
+
+// "Memindahkan · 13.155 / 25.039 · sekitar 2 menit lagi"; a stage without a count shows its name only.
+export function progressText(p) {
+  const count = p.total ? ` · ${fmtNum(p.done)} / ${fmtNum(p.total)}` : p.done ? ` · ${fmtNum(p.done)} file` : "";
+  return `${stageLabel(p.stage)}${count}${p.eta_s != null && p.total ? ` · ${eta(p.eta_s)}` : ""}`;
+}
 
 export function watchJob(onChange) {
   let timer = null;
@@ -92,7 +100,7 @@ export function mountJobBar(bar) {
     nodes.label.textContent = st.label || "";
     let text = "";
     if (st.status === "running") {
-      if (p) text = ` · ${stageLabel(p.stage)} · ${p.done}${p.total != null ? "/" + p.total : ""}${p.eta_s != null ? ` · ${eta(p.eta_s)}` : ""}`;
+      if (p) text = ` · ${progressText(p)}`;
     } else if (st.status === "done") text = " · selesai";
     else if (st.status === "failed") text = ` · gagal: ${st.error || ""}`;
     if (nodes.text.data !== text) nodes.text.data = text;

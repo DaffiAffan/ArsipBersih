@@ -76,6 +76,6 @@ def post_tidy(
         )
 
     def run(report, stop):
-        return batch_result_dict(rapikan(root))
+        return batch_result_dict(rapikan(root, progress=report))
 
     return start_job(request, "tidy", "Rapikan", run)
