@@ -30,6 +30,22 @@ function row(label, ...value) {
   return [el("dt", {}, label), el("dd", {}, ...value)];
 }
 
+// Click on a video card swaps the thumbnail for a real player and plays it with sound.
+function startVideo(pane, url) {
+  const video = el("video", { controls: true, preload: "metadata", src: url, class: "cmp-video" });
+  pane.classList.add("is-playing");
+  pane.replaceChildren(video);
+  const status = el("div", { class: "cmp-status" }, "Menyiapkan video…");
+  video.addEventListener("canplay", () => status.remove());
+  video.addEventListener("error", () => {
+    status.textContent = "Video tidak bisa diputar. Format atau file mungkin tidak didukung browser.";
+    status.classList.add("is-error");
+    pane.append(status);
+  });
+  pane.append(status);
+  video.play().catch(() => {}); // the controls stay if the browser refuses autoplay
+}
+
 function chipOf(m) {
   if (m.decision === "keep") return el("span", { class: "chip chip-keep" }, "✓ Disimpan");
   if (m.decision === "discard") return el("span", { class: "chip chip-discard" }, "✕ Dibuang");
@@ -58,8 +74,11 @@ export function renderCompare(container, group, { onDecide, onActivate, onAccept
     const media = m.media || {};
     const src = media.kind === "video" ? media.thumb : (media.view || media.thumb);
     const name = p.name || "-";
+    const playable = media.kind === "video" && Boolean(media.video);
     const pane = el("div", { class: "cmp-pane" },
-      el("img", { src: src || "", alt: name, draggable: "false" }));
+      el("img", { src: src || "", alt: name, draggable: "false" }),
+      playable ? el("span", { class: "cmp-play", "aria-hidden": "true" }, "▶") : null);
+    if (playable) pane.classList.add("is-video"); // CSS: pointer cursor until it starts playing
     const mark = el("span", { class: "cmp-mark", "aria-hidden": "true" });
     const chipSlot = el("dd", { class: "cmp-chips" });
     const keepBtn = el("button", { type: "button", class: "btn", onclick: onClick(() => onDecide(m.unit_id, m.decision === "keep" ? null : "keep")) },
@@ -80,7 +99,10 @@ export function renderCompare(container, group, { onDecide, onActivate, onAccept
         // Same rows on every photo so the photos line up; the reason belongs to the keeper only.
         ...(group.reason ? row(m.is_keeper ? "Alasan saran" : " ", m.is_keeper ? group.reason : " ") : [])),
       btns);
-    pane.addEventListener("click", () => { if (onActivate) onActivate(i); });
+    pane.addEventListener("click", () => {
+      if (onActivate) onActivate(i);
+      if (playable && !pane.querySelector("video")) startVideo(pane, media.video);
+    });
     function paint() {
       const lock = locked(m);
       node.classList.toggle("is-active", i === active);
@@ -100,6 +122,10 @@ export function renderCompare(container, group, { onDecide, onActivate, onAccept
   const rowEl = el("div", { class: "cmp-row", style: `--cmp-cols: ${Math.min(3, Math.max(1, members.length))}` },
     ...cards.map((c) => c.node));
   container.replaceChildren(el("section", { class: "cmp", "aria-label": "Perbandingan" }, head, rowEl));
+  // `play` does not bubble, so listen in the capture phase: starting one video pauses the others.
+  rowEl.addEventListener("play", (ev) => {
+    rowEl.querySelectorAll("video").forEach((v) => { if (v !== ev.target) v.pause(); });
+  }, true);
 
   function paint() {
     const open = members.filter((m) => !locked(m));
@@ -126,6 +152,7 @@ export function renderCompare(container, group, { onDecide, onActivate, onAccept
   }
 
   paint();
-  return { paint, setActive, toggleZoom, destroy: () => { if (zoom) { zoom.destroy(); zoom = null; } },
+  const pauseAll = () => rowEl.querySelectorAll("video").forEach((v) => v.pause());
+  return { paint, setActive, toggleZoom, pauseAll, destroy: () => { if (zoom) { zoom.destroy(); zoom = null; } },
     get active() { return active; } };
 }

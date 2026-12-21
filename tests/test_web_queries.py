@@ -284,3 +284,96 @@ def test_help_texts_use_new_terms():
     for t in texts:
         for bad in ("Keep", "Delete", "Apply", "_sampah", "—"):
             assert bad not in t, (bad, t)
+
+
+def _grid_ids(conn, *names):
+    return [_unit(conn, n)["uid"] for n in names]
+
+
+def test_grid_order_newest_and_oldest_put_undated_last(conn_with):
+    conn = conn_with([
+        {"name": "a.jpg", "loc": "review", "category": "burem", "taken": "2020-01-05T10:00:00"},
+        {"name": "b.jpg", "loc": "review", "category": "burem", "taken": "2023-06-01T10:00:00"},
+        {"name": "c.jpg", "loc": "review", "category": "burem"},
+    ])
+    a, b, c = _grid_ids(conn, "a.jpg", "b.jpg", "c.jpg")
+    assert queries.grid_order(conn, "burem", "newest") == [b, a, c]
+    assert queries.grid_order(conn, "burem", "oldest") == [a, b, c]
+    assert queries.grid_order(conn, "burem", "date") == [a, b, c]
+
+
+def test_grid_order_filters_kind(conn_with):
+    conn = conn_with([
+        {"name": "a.jpg", "loc": "review", "category": "burem"},
+        {"name": "b.mp4", "loc": "review", "category": "burem"},
+        {"name": "c.dng", "loc": "review", "category": "burem"},
+    ])
+    a, b, c = _grid_ids(conn, "a.jpg", "b.mp4", "c.dng")
+    assert queries.grid_order(conn, "burem", kind="video") == [b]
+    assert set(queries.grid_order(conn, "burem", kind="photo")) == {a, c}
+    assert set(queries.grid_order(conn, "burem", kind="all")) == {a, b, c}
+
+
+def test_grid_order_filters_month_range_inclusive(conn_with):
+    conn = conn_with([
+        {"name": "a.jpg", "loc": "review", "category": "burem", "taken": "2022-02-28T12:00:00"},
+        {"name": "b.jpg", "loc": "review", "category": "burem", "taken": "2022-03-01T00:00:00"},
+        {"name": "c.jpg", "loc": "review", "category": "burem", "taken": "2023-06-30T23:59:59"},
+        {"name": "d.jpg", "loc": "review", "category": "burem", "taken": "2023-07-01T00:00:00"},
+        {"name": "e.jpg", "loc": "review", "category": "burem", "taken": "2023-12-31T23:59:59"},
+        {"name": "f.jpg", "loc": "review", "category": "burem"},
+    ])
+    a, b, c, d, e, _f = _grid_ids(conn, "a.jpg", "b.jpg", "c.jpg", "d.jpg", "e.jpg", "f.jpg")
+    got = queries.grid_order(conn, "burem", date_from="2022-03", date_to="2023-06")
+    assert set(got) == {b, c}
+    assert set(queries.grid_order(conn, "burem", date_from="2023-07")) == {d, e}
+    assert set(queries.grid_order(conn, "burem", date_to="2022-02")) == {a}
+    assert set(queries.grid_order(conn, "burem", date_from="2023-12", date_to="2023-12")) == {e}
+
+
+def test_grid_order_undated_only(conn_with):
+    conn = conn_with([
+        {"name": "a.jpg", "loc": "review", "category": "burem", "taken": "2022-02-28T12:00:00"},
+        {"name": "b.jpg", "loc": "review", "category": "burem"},
+    ])
+    (b,) = _grid_ids(conn, "b.jpg")
+    assert queries.grid_order(conn, "burem", undated=True) == [b]
+
+
+def test_grid_order_filters_combine_with_view(conn_with):
+    conn = conn_with([
+        {"name": "a.mp4", "loc": "review", "category": "burem"},
+        {"name": "b.mp4", "loc": "review", "category": "burem"},
+        {"name": "c.jpg", "loc": "review", "category": "burem"},
+    ])
+    a, b, c = _grid_ids(conn, "a.mp4", "b.mp4", "c.jpg")
+    decisions.record(conn, a, "discard")
+    decisions.record(conn, c, "discard")
+    assert queries.grid_order(conn, "burem", view="discard", kind="video") == [a]
+
+
+def test_grid_item_has_kind_and_duration(conn_with):
+    conn = conn_with([
+        {"name": "a.jpg", "loc": "review", "category": "burem"},
+        {"name": "b.mp4", "loc": "review", "category": "burem", "duration": 42.4},
+    ])
+    a, b = _grid_ids(conn, "a.jpg", "b.mp4")
+    items = {i["unit_id"]: i for i in queries.grid_items_by_ids(conn, "burem", [a, b])}
+    assert items[b]["kind"] == "video" and items[b]["duration_s"] == 42.4
+    assert items[a]["kind"] == "photo" and items[a]["duration_s"] is None
+    paged = {i["unit_id"]: i for i in queries.grid_items(conn, "burem")["items"]}
+    assert paged[b]["duration_s"] == 42.4
+
+
+def test_grid_years_counts_per_year_and_undated(conn_with):
+    conn = conn_with([
+        {"name": "a.jpg", "loc": "review", "category": "burem", "taken": "2023-01-01T00:00:00"},
+        {"name": "b.jpg", "loc": "review", "category": "burem", "taken": "2023-05-01T00:00:00"},
+        {"name": "c.jpg", "loc": "review", "category": "burem", "taken": "2021-05-01T00:00:00"},
+        {"name": "d.jpg", "loc": "review", "category": "burem"},
+        {"name": "e.jpg", "loc": "review", "category": "rusak", "taken": "2019-01-01T00:00:00"},
+    ])
+    assert queries.grid_years(conn, "burem") == {
+        "years": [{"year": "2021", "count": 1}, {"year": "2023", "count": 2}],
+        "undated": 1,
+    }

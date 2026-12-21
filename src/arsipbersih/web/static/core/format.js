@@ -31,3 +31,13 @@ export function fmtTime(iso, now = new Date()) {
   if (days === 1) return `kemarin, ${hm(d)}`;
   return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}, ${hm(d)}`;
 }
+
+// Seconds -> "0:42", or "1:05:09" from one hour on; "" when unknown.
+export function fmtClock(seconds) {
+  if (seconds == null || Number.isNaN(Number(seconds))) return "";
+  const n = Math.max(0, Math.round(Number(seconds)));
+  const h = Math.floor(n / 3600);
+  const m = Math.floor((n % 3600) / 60);
+  const s = String(n % 60).padStart(2, "0");
+  return h ? `${h}:${String(m).padStart(2, "0")}:${s}` : `${m}:${s}`;
+}

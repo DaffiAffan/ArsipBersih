@@ -1,5 +1,5 @@
 // Bottom status bar of a review page: key hints on the left; on the right
-// "N disimpan · M dibuang" (grid) or "N dari M grup diputuskan" (group) and the Terapkan button.
+// "Diputuskan X / Y · N disimpan · M dibuang" (grid, X / Y = the whole category) or "N dari M grup diputuskan" (group) and the Terapkan button.
 // Terapkan asks for confirmation with the server's preview text and sends the counts the owner
 // saw; the server answers 409 when they changed in between (D-024).
 import { api, el } from "/static/core/api.js";
@@ -41,11 +41,14 @@ export function mountStatusBar(container, { category, mode, label = category, hi
       pending = mine ? mine.pending_apply : 0;
       summary.textContent = `${fmtNum(done)} dari ${fmtNum(total)} grup diputuskan`;
     } else {
-      const p = await api("GET", `/api/review/apply/${encodeURIComponent(category)}`);
+      const [p, cats] = await Promise.all([api("GET", `/api/review/apply/${encodeURIComponent(category)}`),
+        reviewNav.refresh().catch(() => null)]);
       pending = p.keep + p.discard;
+      const mine = cats && cats.find((c) => c.category === category);
       summary.replaceChildren(
-        el("span", { class: "statusbar-keep" }, `${fmtNum(p.keep)} disimpan`), " · ",
-        el("span", { class: "statusbar-discard" }, `${fmtNum(p.discard)} dibuang`));
+        ...(mine ? [el("span", { class: "statusbar-progress" }, `Diputuskan ${fmtNum(mine.done)} / ${fmtNum(mine.count)}`), " · "] : []),
+        el("span", { class: "statusbar-keep" }, `Disimpan ${fmtNum(p.keep)}`), " · ",
+        el("span", { class: "statusbar-discard" }, `Dibuang ${fmtNum(p.discard)}`));
     }
     paint();
   }

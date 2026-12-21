@@ -54,6 +54,7 @@ class Settings:
     ai_autoadopt_paused: bool = False  # set by "Kembalikan model sebelumnya"
     ai_threads: int = 4  # onnxruntime intra-op threads for the vision encoder
     ai_batch: int = 16  # crops per embedding batch
+    review_auto_advance: bool = True  # after S/D in review, jump to the next undecided photo
 
 
 def load_settings(conn: sqlite3.Connection) -> Settings:

@@ -4,8 +4,10 @@ import { api } from "/static/core/api.js";
 import { openViewer } from "/static/components/viewer.js";
 
 // onDecide(unitId, decision) -> Promise<boolean>; onShown(item): full media loaded (counts as
-// seen, D-033); onChangeGroup(unitId, grp); onClose().
-export function createGridViewer({ category, grid, onDecide, onShown, onChangeGroup, onClose, onError }) {
+// seen, D-033); onChangeGroup(unitId, grp); onClose(); autoAdvance(): boolean (S/D hop to the next
+// undecided photo); onUndo() -> Promise<boolean>: Backspace undoes the last decision.
+export function createGridViewer({ category, grid, onDecide, onShown, onChangeGroup, onClose, onError,
+  autoAdvance = () => false, onUndo = null }) {
   let state = null; // { vitems, loaded:Set, handle }
 
   function placeholder(it) {
@@ -37,6 +39,15 @@ export function createGridViewer({ category, grid, onDecide, onShown, onChangeGr
     }
   }
 
+  // After an undo the grid focus sits on the restored photo: bring the card and the viewer there.
+  async function syncAfterUndo(vs) {
+    const it = grid.focused();
+    if (state !== vs || !it) return;
+    const vi = grid.indexOf(it.unit_id);
+    if (vs.vitems[vi]) vs.vitems[vi].decision = it.decision;
+    if (vs.handle && vs.handle.index !== vi) vs.handle.go(vi);
+  }
+
   async function open(i) {
     const items = grid.items;
     if (state || i < 0 || i >= items.length) return;
@@ -49,6 +60,9 @@ export function createGridViewer({ category, grid, onDecide, onShown, onChangeGr
       mode: "single",
       items: vs.vitems,
       index: i,
+      autoAdvance: autoAdvance(),
+      nextUndecided: (from) => grid.nextUndecided(from),
+      onUndo: onUndo ? async () => { const ok = await onUndo(); if (ok) await syncAfterUndo(vs); return ok; } : null,
       onDecide: async (card, decision) => {
         const ok = await onDecide(card.unit_id, decision === "suggest" ? null : decision);
         const it = grid.byId(card.unit_id);

@@ -4,6 +4,7 @@ import { renderInspector } from "/static/components/inspector.js";
 import { createZoom } from "/static/components/zoom.js";
 import { toast } from "/static/components/toast.js";
 import { pushHelp } from "/static/components/help.js";
+import { NONE_LEFT, FAR_LEFT } from "/static/components/photo-grid.js";
 
 export { CATEGORY_LABELS } from "/static/components/labels.js";
 
@@ -40,9 +41,15 @@ function mediaPane(item, onLoaded) {
   return pane;
 }
 
+const BUSY_TEXT = "Masih menyimpan keputusan sebelumnya, coba lagi sebentar.";
+
 // `onChangeGroup(item, grp)` (optional, single mode): the owner corrects the AI group from
 // the info panel; the caller updates `items` and calls go() when the card changes.
-export function openViewer({ mode = "single", items, index = 0, onDecide, onIndex, onClose, onShown, onChangeGroup }) {
+// Single mode only: with `autoAdvance`, S/D then jump to the next item without a decision
+// (`nextUndecided(i) -> Promise<index|-1>`, default: look in `items`); onUndo() -> Promise<boolean>
+// backs the Backspace key (the last decision, one step).
+export function openViewer({ mode = "single", items, index = 0, onDecide, onIndex, onClose, onShown, onChangeGroup,
+  autoAdvance = false, nextUndecided = null, onUndo = null }) {
   if (!items || !items.length) return { close() {}, go() {}, index: 0 };
   let i = Math.min(Math.max(index, 0), items.length - 1);
   let zoom = null;
@@ -54,10 +61,11 @@ export function openViewer({ mode = "single", items, index = 0, onDecide, onInde
   const hasVideo = items.flat().some((it) => it && it.media && it.media.kind === "video");
   const hasImage = items.flat().some((it) => it && !(it.media && it.media.kind === "video"));
   // Without onDecide (a clip opened from a link) the viewer only shows: no decision keys.
-  const decideKeys = onDecide ? [["S", "simpan"], ["D", "buang"]] : [];
+  const undoOn = Boolean(onDecide && onUndo && mode !== "compare");
+  const decideKeys = onDecide ? [["S", "simpan"], ["D", "buang"], ["R", "netral"], ...(undoOn ? [["Backspace", "batalkan"]] : [])] : [];
   // Enter: compare mode follows the suggestion; grid/single mode only moves on (no decision).
   const enterKey = mode === "compare" ? [["Enter", "ikuti saran"]] : [["Enter", "lanjut"]];
-  const hintKeys = [["← →", "pindah"], ...decideKeys, ...(onDecide || mode !== "compare" ? enterKey : []),
+  const hintKeys = [["A F", "pindah"], ...decideKeys, ...(onDecide || mode !== "compare" ? enterKey : []),
     ...(hasVideo ? [["Spasi", "putar/jeda"]] : []), ["Esc", "tutup"]];
   for (const [k, t] of hintKeys) {
     if (hint.childNodes.length) hint.append(" · ");
@@ -133,16 +141,43 @@ export function openViewer({ mode = "single", items, index = 0, onDecide, onInde
 
   // Every decision path (S/D/Enter and the inspector buttons) goes through here: wait for the
   // owner's onDecide, and only advance (Enter) once it reports the decision as saved.
+  // One decision at a time: a key pressed while the previous one is saving (or hopping on) is
+  // refused, so it can never land on another photo.
+  let working = false;
   async function safeDecide(item, kind, advance = false) {
     if (!onDecide) return false;
-    const at = i;
-    let ok = false;
-    try { ok = Boolean(await onDecide(item, kind)); }
-    catch (e) { toast(e && e.message ? e.message : "Keputusan gagal disimpan.", { kind: "error" }); }
-    if (closed || i !== at) return ok;
-    if (ok && advance && i + 1 < items.length) go(i + 1);
-    else renderSide();
-    return ok;
+    if (working) { toast(BUSY_TEXT); return false; }
+    working = true;
+    try {
+      const at = i;
+      let ok = false;
+      try { ok = Boolean(await onDecide(item, kind)); }
+      catch (e) { toast(e && e.message ? e.message : "Keputusan gagal disimpan.", { kind: "error" }); }
+      if (closed || i !== at) return ok;
+      if (ok && advance && i + 1 < items.length) { go(i + 1); return ok; }
+      renderSide();
+      if (ok && autoAdvance && mode === "single" && (kind === "keep" || kind === "discard")) {
+        const n = await findNext(at);
+        if (!closed && i === at) { if (n >= 0) go(n); else if (n === -1) toast(NONE_LEFT); else if (n === -2) toast(FAR_LEFT); }
+      }
+      return ok;
+    } finally { working = false; }
+  }
+
+  async function findNext(from) {
+    if (nextUndecided) return nextUndecided(from);
+    for (let j = from + 1; j < items.length; j += 1) if (!items[j].decision) return j;
+    return -1;
+  }
+
+  async function safeUndo() {
+    if (!undoOn) return;
+    if (working) { toast(BUSY_TEXT); return; }
+    working = true;
+    try {
+      if (await onUndo() && !closed) renderSide();
+    } catch (e) { toast(e && e.message ? e.message : "Keputusan gagal dikembalikan.", { kind: "error" }); }
+    finally { working = false; }
   }
 
   async function safeChangeGroup(item, grp) {
@@ -160,8 +195,12 @@ export function openViewer({ mode = "single", items, index = 0, onDecide, onInde
   const unbind = bindKeys({
     ArrowLeft: () => go(i - 1),
     ArrowRight: () => go(i + 1),
+    a: () => go(i - 1), // left hand: A back, F forward
+    f: () => go(i + 1),
     s: () => { safeDecide(current(), "keep"); },
     d: (e) => { if (e && e.shiftKey) return; safeDecide(current(), "discard"); }, // Shift+D is a grid-only bulk action
+    r: () => { safeDecide(current(), null); }, // back to neutral
+    Backspace: () => { safeUndo(); },
     Enter: () => {
       if (mode === "compare") safeDecide(current(), "suggest", true);
       else go(i + 1); // single/grid: never changes a decision
@@ -175,9 +214,11 @@ export function openViewer({ mode = "single", items, index = 0, onDecide, onInde
   });
 
   // Viewer keys for the "?" dialog (the page's own sections stay below).
+  const hopText = autoAdvance && mode === "single" ? ", lalu lanjut ke foto berikutnya yang belum diputuskan" : "";
   const unhelp = pushHelp([{ title: "Layar penuh", keys: [
-    ["← →", "Foto sebelumnya / berikutnya"],
-    ...(onDecide ? [["S", "Simpan foto ini"], ["D", "Buang foto ini"]] : []),
+    ["A F / ← →", "Foto sebelumnya / berikutnya"],
+    ...(onDecide ? [["S", `Simpan foto ini${hopText}`], ["D", `Buang foto ini${hopText}`], ["R", "Kembalikan ke belum diputuskan"],
+      ...(undoOn ? [["Backspace", "Batalkan keputusan terakhir"]] : [])] : []),
     mode === "compare" ? ["Enter", "Ikuti saran, lalu ke foto berikutnya"] : ["Enter", "Lanjut ke foto berikutnya"],
     ...(hasVideo ? [["Spasi", "Putar / jeda video"]] : []),
     ...(hasImage ? [["Roda mouse", "Zoom foto"], ["Seret", "Geser foto yang di-zoom"], ["Klik ganda", "Kembalikan zoom"]] : []),
@@ -195,5 +236,5 @@ export function openViewer({ mode = "single", items, index = 0, onDecide, onInde
   }
 
   render();
-  return { close, go, get index() { return i; } };
+  return { close, go, refresh: renderSide, get index() { return i; } };
 }

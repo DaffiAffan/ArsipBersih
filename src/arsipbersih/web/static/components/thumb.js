@@ -1,6 +1,7 @@
 // One grid thumbnail with its four states (D-037..D-039): not seen (plain), seen (small dot),
 // kept (✓) and discarded (dimmed + ✕). The state is also in aria-label, never only a colour.
 import { el } from "/static/core/api.js";
+import { fmtClock } from "/static/core/format.js";
 
 const STATUS = { keep: "disimpan", discard: "dibuang" };
 
@@ -10,7 +11,10 @@ function ext(name) {
 }
 
 function statusText(item) {
-  return STATUS[item.decision] || (item.seen ? "sudah dilihat" : "belum dilihat");
+  const state = STATUS[item.decision] || (item.seen ? "sudah dilihat" : "belum dilihat");
+  if (item.kind !== "video") return state;
+  const clock = fmtClock(item.duration_s);
+  return `video${clock ? ` ${clock}` : ""}, ${state}`;
 }
 
 // Returns the cell; `item.thumb` is the image URL ("" when there is no preview).
@@ -20,6 +24,8 @@ export function renderThumb(item, { caption = false } = {}) {
     el("img", { src: item.thumb || "", alt: "", loading: "lazy", draggable: "false" }),
     el("span", { class: "thumb-noprev", hidden: true }, "Pratinjau tidak tersedia"),
     el("span", { class: "thumb-mark", "aria-hidden": "true" }),
+    item.kind === "video" ? el("span", { class: "thumb-video", "aria-hidden": "true" },
+      "▶", item.duration_s != null ? ` ${fmtClock(item.duration_s)}` : "") : null,
     el("span", { class: "thumb-caption", "aria-hidden": "true" },
       el("span", { class: "thumb-name", title: name }, name),
       el("span", { class: "thumb-format" }, ext(name))));

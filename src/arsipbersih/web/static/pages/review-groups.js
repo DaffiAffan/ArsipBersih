@@ -53,7 +53,7 @@ const list = mountGroupList(layout, { kind: category, onSelect: (id) => showGrou
 layout.append(cmpEl, inspEl);
 const bar = mountStatusBar(root, {
   category, mode: "group", label,
-  hints: [["↑↓", "grup"], ["←→", "foto"], ["S", "simpan"], ["D", "buang"], ["Enter", "ikuti saran"], ["?", "semua tombol"]],
+  hints: [["↑↓", "grup"], ["A F", "foto"], ["S", "simpan"], ["D", "buang"], ["Enter", "ikuti saran"], ["?", "semua tombol"]],
   // The shown comparison is stale after Terapkan: re-read the list, then the active group.
   onApplied: () => { detailCache.clear(); list.refresh().then(() => { if (activeId) showGroup(activeId); }).catch(fail); },
 });
@@ -89,7 +89,7 @@ function showInfo() {
 // Forget the shown group first, so a key press while the next one loads never lands on the
 // previous group's members (readyGroup refuses instead).
 function clearDetail() {
-  if (cmp) cmp.destroy();
+  if (cmp) { cmp.pauseAll(); cmp.destroy(); }
   zoomBtn.setAttribute("aria-pressed", "false");
   clearTimeout(detailTimer);
   detail = null; cmp = null; mfocus = 0;
@@ -252,6 +252,7 @@ function openFull() {
   const others = members.filter((m) => m !== keeper);
   if (!others.length) return;
   viewerOpen = true;
+  if (cmp) cmp.pauseAll(); // one video at a time: the viewer may play its own
   openViewer({
     mode: "compare",
     items: others.map((m) => [keeper, m]),
@@ -281,7 +282,8 @@ async function moveGroup(step, atEnd = null) {
 const keyMap = {
   ArrowUp: () => moveGroup(-1), ArrowDown: () => moveGroup(1),
   ArrowLeft: () => setMember(mfocus - 1), ArrowRight: () => setMember(mfocus + 1),
-  s: () => decide(mfocus, "keep"), d: (ev) => { if (!(ev && ev.shiftKey)) decide(mfocus, "discard"); },
+  a: () => setMember(mfocus - 1), f: () => setMember(mfocus + 1),
+  s: () => decide(mfocus, "keep"), r: () => decide(mfocus, null), d: (ev) => { if (!(ev && ev.shiftKey)) decide(mfocus, "discard"); },
   Enter: () => acceptActive(), " ": () => openFull(), z: () => toggleZoom(), i: () => toggleInfo(),
 };
 let unbindKeys = bindKeys(keyMap);
@@ -290,8 +292,10 @@ window.addEventListener("pageshow", (ev) => { if (ev.persisted) unbindKeys = bin
 
 registerHelp([
   { title: "Review grup", keys: [["↑ ↓", "Grup sebelumnya / berikutnya (di ujung daftar memuat grup berikutnya)"],
-    ["← →", "Pindah foto di grup"], ["S", "Simpan foto terpilih"], ["D", "Buang foto terpilih"],
-    ["Enter", "Ikuti saran untuk grup ini, lalu ke grup berikutnya"], ["Spasi", "Layar penuh (banding dengan yang disarankan disimpan)"],
+    ["← → / A F", "Pindah foto di grup"], ["S", "Simpan foto terpilih"], ["D", "Buang foto terpilih"],
+    ["R", "Kembalikan foto terpilih ke belum diputuskan"],
+    ["Enter", "Ikuti saran untuk grup ini, lalu ke grup berikutnya"],
+    ["Spasi", "Layar penuh (banding dengan yang disarankan disimpan); setelah kontrol video diklik: putar/jeda"],
     ["Z", "Zoom bareng: semua foto di grup di-zoom dan digeser serentak"], ["I", "Buka/tutup panel info"], ["?", "Bantuan ini"]] },
   { title: "Penanda", keys: [["Saran: simpan", "Hanya saran. Foto tetap terang sampai kamu memutuskan."],
     ["✓", "Disimpan: pindah ke Arsip saat Terapkan."], ["✕", "Dibuang (foto redup): pindah ke Sampah saat Terapkan."],

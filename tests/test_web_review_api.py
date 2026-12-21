@@ -540,3 +540,50 @@ def test_bulk_discard_returns_ids_and_clear_restores_only_those(web, root, revie
     finally:
         conn.close()
     assert web.post("/api/review/decisions/clear", json={"unit_ids": [a]}).json() == {"cleared": 0}
+
+
+def test_grid_order_rejects_bad_filters(web, review_units):
+    review_units(1)
+    base = "/api/review/grid/burem/order?"
+    for q in ("kind=x", "sort=x", "from=2023-13", "from=2023-07&to=2023-06", "undated=1&from=2023-01"):
+        assert web.get(base + q).status_code == 400, q
+    assert web.get(base + "kind=video&from=2023-01&to=2023-12").status_code == 200
+    assert web.get(base + "undated=1").json()["total"] == 1
+    assert web.get(base + "from=2023-01").json()["total"] == 0
+
+
+def test_grid_order_accepts_old_date_sort(web, review_units):
+    review_units(2)
+    r = web.get("/api/review/grid/burem/order?sort=date")
+    assert r.status_code == 200 and r.json()["total"] == 2
+    assert web.get("/api/review/grid/burem/order?sort=newest").status_code == 200
+    assert web.get("/api/review/grid/burem/order?sort=oldest").status_code == 200
+
+
+def test_grid_years_endpoint(web, review_units):
+    review_units(2)
+    r = web.get("/api/review/grid/burem/years")
+    assert r.status_code == 200
+    assert r.json() == {"years": [], "undated": 2}
+    assert web.get("/api/review/grid/nope/years").status_code == 400
+
+
+def test_decision_refuses_applied_units(web, root, review_units):
+    (a,) = review_units(1)
+
+    assert web.post("/api/review/decision", json={"unit_id": a, "decision": "discard"}).status_code == 200
+    conn = open_db(root)
+    try:
+        with conn:
+            conn.execute("update decisions set applied=1 where unit_id=?", (a,))
+    finally:
+        conn.close()
+    for d in (None, "keep"):
+        r = web.post("/api/review/decision", json={"unit_id": a, "decision": d})
+        assert r.status_code == 409, d
+    conn = open_db(root)
+    try:
+        row = conn.execute("select decision, applied from decisions where unit_id=?", (a,)).fetchone()
+    finally:
+        conn.close()
+    assert tuple(row) == ("discard", 1)

@@ -5,7 +5,7 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from pydantic import BaseModel, Field, StrictInt
 
@@ -116,7 +116,7 @@ def grid(
     conn: sqlite3.Connection = Depends(get_conn),
 ):
     _grid_category(category)
-    if sort not in ("score", "date"):
+    if sort not in ("score", "date", "newest", "oldest"):
         raise UserError("Urutan tidak dikenal", 400)
     if offset < 0:
         raise UserError("Offset tidak valid", 400)
@@ -128,15 +128,38 @@ def grid_order(
     category: str,
     sort: str = "score",
     view: str = "all",
+    kind: str = "all",
+    date_from: str | None = Query(None, alias="from"),
+    date_to: str | None = Query(None, alias="to"),
+    undated: bool = False,
     conn: sqlite3.Connection = Depends(get_conn),
 ):
     _grid_category(category)
-    if sort not in ("score", "date", "ai_doubt"):
+    if sort not in ("score", "date", "newest", "oldest", "ai_doubt"):
         raise UserError("Urutan tidak dikenal", 400)
     if view not in ("all", "unseen", "seen", "keep", "discard"):
         raise UserError("Tampilan tidak dikenal", 400)
-    ids = queries.grid_order(conn, category, sort, view)
+    if kind not in ("all", "photo", "video"):
+        raise UserError("Jenis tidak dikenal", 400)
+    date_from, date_to = date_from or None, date_to or None
+    for month in (date_from, date_to):
+        if month is not None:
+            try:
+                queries.month_start(month)
+            except ValueError:
+                raise UserError("Tanggal harus berbentuk TTTT-BB, misalnya 2023-07", 400) from None
+    if date_from and date_to and date_from > date_to:
+        raise UserError("Awal rentang tanggal tidak boleh sesudah akhirnya", 400)
+    if undated and (date_from or date_to):
+        raise UserError("Tanpa tanggal tidak bisa digabung dengan rentang tanggal", 400)
+    ids = queries.grid_order(conn, category, sort, view, None, kind, date_from, date_to, undated)
     return {"unit_ids": ids, "total": len(ids)}
+
+
+@router.get("/grid/{category}/years")
+def grid_years(category: str, conn: sqlite3.Connection = Depends(get_conn)):
+    _grid_category(category)
+    return queries.grid_years(conn, category)
 
 
 @router.post("/grid/{category}/items")
@@ -163,6 +186,11 @@ def decision(body: DecisionBody, request: Request, conn: sqlite3.Connection = De
         raise UserError("Keputusan tidak valid", 400)
     if conn.execute("select 1 from units where id=?", (body.unit_id,)).fetchone() is None:
         raise UserError("Unit tidak ditemukan", 404)
+    # An applied decision is history of a file that already moved: never rewrite or delete it.
+    if conn.execute(
+        "select 1 from decisions where unit_id=? and applied=1", (body.unit_id,)
+    ).fetchone() is not None:
+        raise UserError("Foto ini sudah diproses, tidak bisa diubah.", 409)
     if body.decision is None:
         decisions.clear(conn, body.unit_id)
     else:
