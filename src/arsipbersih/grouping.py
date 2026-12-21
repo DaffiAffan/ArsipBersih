@@ -29,7 +29,10 @@ ASPECT_TOLERANCE = 0.02
 DETAIL_PX = 768
 DETAIL_BLOCK = 32
 DETAIL_CACHE = 128  # decoded images kept at once (<= ~1 MB each)
-DETAIL_METHOD = f"zblock-{DETAIL_PX}-{DETAIL_BLOCK}"  # change it when distance() changes
+# Names the comparison stored in detail_checks: bump the version when _measure() or
+# visual._load_rgb() changes, or old distances would be reused silently.
+DETAIL_METHOD = f"zblock-v1-{DETAIL_PX}-{DETAIL_BLOCK}"
+DETAIL_FLUSH = 200  # new distances kept in memory before they are committed
 PROGRESS_EVERY = 100  # pHash-close pairs between progress reports
 
 _PIXEL_BURST_ID = re.compile(r"_BURST(\d{8,})", re.IGNORECASE)
@@ -288,15 +291,26 @@ class _DetailCheck:
         # Distances from earlier scans, by sorted sha256 pair (G10: decoding is ~99% of grouping).
         self._known: dict[tuple[str, str], float] = {}
         self.new: list[tuple[str, str, str, float]] = []
+        self._conn = conn
         if conn is not None:
+            with conn:  # drop distances of an old method or of content no file has any more
+                conn.execute(
+                    "delete from detail_checks where method <> ?"
+                    " or sha_a not in (select sha256 from files where sha256 is not null)"
+                    " or sha_b not in (select sha256 from files where sha256 is not null)",
+                    (DETAIL_METHOD,))
             self._known = {(r[0], r[1]): r[2] for r in conn.execute(
                 "select sha_a, sha_b, distance from detail_checks where method=?", (DETAIL_METHOD,))}
 
-    def save(self, conn: sqlite3.Connection) -> None:
-        """Store the distances computed in this run (inside the caller's transaction)."""
-        conn.executemany(
-            "insert or ignore into detail_checks(sha_a, sha_b, method, distance) values(?,?,?,?)",
-            self.new)
+    def save(self) -> None:
+        """Commit the distances computed so far: also every DETAIL_FLUSH, so an interrupted
+        first grouping (Ctrl+C) keeps what it already decoded. The rows are a cache only."""
+        if self._conn is None or not self.new:
+            return
+        with self._conn:
+            self._conn.executemany(
+                "insert or ignore into detail_checks(sha_a, sha_b, method, distance)"
+                " values(?,?,?,?)", self.new)
         self.new = []
 
     def _gray(self, u: UnitView) -> Image.Image | None:
@@ -322,6 +336,8 @@ class _DetailCheck:
         if key is not None and d is not None:  # unreadable now may read later: not stored
             self._known[key] = d
             self.new.append((key[0], key[1], DETAIL_METHOD, d))
+            if len(self.new) >= DETAIL_FLUSH:
+                self.save()
         return d
 
     def _measure(self, a: UnitView, b: UnitView) -> float | None:
@@ -519,9 +535,9 @@ def run_grouping(
                                              -len(u.orig_rel_path), u.unit_id))
         planned.append(("mirip-beruntun", members, keeper.unit_id))
 
+    if detail is not None:
+        detail.save()
     with conn:
-        if detail is not None:
-            detail.save(conn)
         before = _group_signatures(conn)
         conn.execute("delete from group_members")
         conn.execute("delete from groups")

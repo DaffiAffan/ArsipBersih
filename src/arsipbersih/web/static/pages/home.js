@@ -103,7 +103,7 @@ function renderTimeline() {
 function emptySide(d) {
   const at = d.by_location || {};
   if (!d.last_scan_at) return d.scan_incomplete ? "Scan belum selesai. Jalankan scan lagi dulu." : "Belum ada foto. Mulai dengan scan.";
-  if (at.source) return el("span", {}, `${fmtNum(at.source)} file masih di Sumber. Buka `, el("a", { href: "/rencana" }, "Rencana"), " lalu Rapikan dulu.");
+  if (at.source) return el("span", {}, `${fmtNum(at.source)} foto dan video masih di Sumber. Buka `, el("a", { href: "/rencana" }, "Rencana"), " lalu Rapikan dulu.");
   return null;
 }
 
@@ -114,7 +114,7 @@ function renderSide(d) {
     : [el("li", { class: "muted" }, emptySide(d) || "Semua kategori sudah diputuskan.")]));
   $("needs").replaceChildren(...(dateProposals > 0
     ? [el("li", {}, el("a", { href: "/tanggal" }, "Usulan tanggal acara"), el("span", { class: "list-meta" }, fmtNum(dateProposals)))]
-    : [el("li", { class: "muted" }, emptySide(d) || "Tidak ada yang perlu kamu putuskan.")]));
+    : [el("li", { class: "muted" }, (d.by_location || {}).source ? "Belum ada. Rapikan dulu." : "Tidak ada yang perlu kamu putuskan.")]));
 }
 
 function render() {

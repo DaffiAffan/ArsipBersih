@@ -258,10 +258,14 @@ def test_detail_check_reuses_stored_distances_on_rescan(root, conn_with):
     assert run_grouping(conn, Settings(), root, lambda d, t: seen.append((d, t))).version == 1
     assert seen[-1] == (3, 3)  # G10: grouping reports pHash-close pairs done / total
     assert conn.execute("select count(*) from detail_checks").fetchone()[0] == 3
+    with conn:  # content no file has any more, and a distance from an older comparison
+        conn.execute("insert into detail_checks values('gone-a', 'gone-b', 'zblock-v1-768-32', 0.0)")
+        conn.execute("insert into detail_checks values('s1', 's3', 'old-method', 0.5)")
     for f in base.iterdir():
         f.unlink()  # a rescan must not need the pixels again
     assert run_grouping(conn, Settings(), root).version == 1
     assert member_count(conn, "duplikat-versi") == 2
+    assert conn.execute("select count(*) from detail_checks").fetchone()[0] == 3  # stale rows dropped
 
 
 def test_detail_check_refuses_unreadable_files(root, conn_with):

@@ -10,6 +10,7 @@ const $ = (id) => document.getElementById(id);
 const checked = new Set();
 let data = null;
 let tidyJobSeen = false;
+let tidyRunning = false; // set by watchJob; render() must not re-enable the button meanwhile
 let openMenu = null;
 
 function showError(msg) {
@@ -173,7 +174,8 @@ function render() {
   $("events-empty").hidden = data.events.length > 0;
   $("summary").replaceChildren(...summaryBlock(s));
   const ok = s.scan_done && s.space_ok;
-  $("tidy-btn").disabled = !ok;
+  $("tidy-btn").disabled = !ok || tidyRunning;
+  if (tidyRunning) return; // the job tick owns the hint while Rapikan runs
   $("tidy-hint").textContent = !s.scan_done
     ? "Scan terakhir belum selesai. Jalankan scan lagi dulu."
     : !s.space_ok ? "Ruang disk belum cukup." : "";
@@ -213,7 +215,8 @@ function showResult(st) {
 
 watchJob((st) => {
   if (st.kind !== "tidy") return;
-  if (st.status === "running") {
+  tidyRunning = st.status === "running";
+  if (tidyRunning) {
     // Also when the page was opened (or reloaded) while Rapikan runs.
     tidyJobSeen = true;
     $("tidy-btn").disabled = true;

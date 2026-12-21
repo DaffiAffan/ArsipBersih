@@ -125,7 +125,10 @@ def _open_raw_thumb(path: Path) -> Image.Image:
 
 
 def _load_rgb(path: Path, kind: Kind, max_px: int) -> Image.Image:
-    """Decode to an upright RGB image, cheaply reduced toward `max_px` where the format allows."""
+    """Decode to an upright RGB image, cheaply reduced toward `max_px` where the format allows.
+
+    grouping._DetailCheck stores distances computed from this: bump grouping.DETAIL_METHOD
+    when the decoding here changes."""
     if kind == Kind.RAW:
         img = _open_raw_thumb(path)
     else:
