@@ -47,7 +47,8 @@ def rediscarded_units(conn: sqlite3.Connection) -> dict[str, str]:
         " where u.location in ('source', 'review') and f.hash_status = 'done' and f.sha256 is not null"
         " and f.missing = 0 and f.purged = 0"
         " and (not exists (select 1 from decisions d where d.unit_id = u.id)"
-        f"  or (u.primary_category = '{CATEGORY}' and not exists"
+        # (a copy whose twin left Arsip arrives here with its pending decision)
+        f"  or (u.primary_category in ('{CATEGORY}', 'sudah-di-arsip', 'mirip-pernah-dibuang') and not exists"
         "   (select 1 from decisions d where d.unit_id = u.id and d.applied = 1)))"
     ).fetchall()
     found = {uid: hashes[sha] for uid, sha in rows if sha in hashes}
@@ -69,9 +70,10 @@ def refresh(conn: sqlite3.Connection, settings: Settings) -> int:
     """After Terapkan or undo in serve: reclassify ungrouped source/review units whose status may
     have changed. Group members wait for the next scan (grouping leaves them out then)."""
     from .classify import reclassify_units
-    from .twins import ARCHIVED, SIMILAR, archive_paths
+    from .twins import ARCHIVED, SIMILAR, archive_units
 
-    hashes = {r[0] for r in conn.execute(_DISCARDED)} | set(archive_paths(conn))
+    hashes = {r[0] for r in conn.execute(_DISCARDED)} 
+    hashes.update(sha for files in archive_units(conn).values() for sha in files)
     ids = [
         uid for uid, sha, cat in conn.execute(
             "select u.id, f.sha256, u.primary_category from units u join files f on f.id = u.primary_file_id"

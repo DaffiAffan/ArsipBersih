@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 from pathlib import Path
+from typing import Literal
 
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -35,10 +36,12 @@ class DecisionBody(BaseModel):
 class BulkDecisionBody(BaseModel):
     unit_ids: list[str]
     decision: str | None = None
+    category: str | None = None  # the page's category: units that left it meanwhile are skipped
 
 
 class ClearDecisionsBody(BaseModel):
     unit_ids: list[str]
+    only: Literal["keep", "discard"] | None = None
 
 
 class SeenBody(BaseModel):
@@ -243,7 +246,7 @@ def bulk_decisions(body: BulkDecisionBody, conn: sqlite3.Connection = Depends(ge
         raise UserError("Keputusan tidak valid", 400)
     if len(body.unit_ids) > MAX_BULK_DECISIONS:
         raise UserError(f"Maksimal {MAX_BULK_DECISIONS} item per permintaan", 400)
-    ids = decisions.record_bulk_discard(conn, body.unit_ids)
+    ids = decisions.record_bulk_discard(conn, body.unit_ids, body.category)
     return {"recorded": len(ids), "unit_ids": ids}
 
 
@@ -251,7 +254,7 @@ def bulk_decisions(body: BulkDecisionBody, conn: sqlite3.Connection = Depends(ge
 def clear_decisions(body: ClearDecisionsBody, conn: sqlite3.Connection = Depends(get_conn)):
     if len(body.unit_ids) > MAX_BULK_DECISIONS:
         raise UserError(f"Maksimal {MAX_BULK_DECISIONS} item per permintaan", 400)
-    return {"cleared": decisions.clear_unapplied(conn, body.unit_ids)}
+    return {"cleared": decisions.clear_unapplied(conn, body.unit_ids, body.only)}
 
 
 @router.post("/seen")

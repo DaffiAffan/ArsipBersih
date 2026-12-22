@@ -272,8 +272,8 @@ class _Facts:
         from .twins import archived_copies, similar_discards
 
         self.rediscard = rediscarded_units(conn)
-        self.archived = archived_copies(conn)
-        self.similar = similar_discards(conn)
+        self.archived = archived_copies(conn, unit_ids)
+        self.similar = similar_discards(conn, unit_ids)
         ai = ai_flags_for(conn, settings.ai_head)
         if unit_ids is not None:
             wanted = set(unit_ids)

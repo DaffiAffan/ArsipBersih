@@ -133,7 +133,7 @@ export function createDecider({ category, grid, bar, toolbar, insp, viewer, scro
     run: async (ids) => {
       busy = true;
       try {
-        const cleared = await clearDecisions(ids, (part) => markAll(part, null));
+        const cleared = await clearDecisions(ids, (part) => markAll(part, null), "discard");
         toast(`${fmtNum(cleared)} keputusan dibatalkan`);
       } catch (e) { onFail(e); } finally { busy = false; onChanged(); }
     },
@@ -156,21 +156,24 @@ export function createDecider({ category, grid, bar, toolbar, insp, viewer, scro
     busy = true;
     try {
       // The server skips units decided elsewhere meanwhile and returns the ids it really stored.
-      const res = await api("POST", "/api/review/decisions", { unit_ids: targets.map((it) => it.unit_id), decision: "discard" });
+      const res = await api("POST", "/api/review/decisions", { unit_ids: targets.map((it) => it.unit_id), decision: "discard", category });
       markAll(res.unit_ids, "discard");
       offerUndo(`${fmtNum(res.recorded)} foto dibuang`, res.unit_ids, UNDO);
     } finally { busy = false; onChanged(); }
   }
 
-  // "Buang semua" (Sudah di Arsip, Pernah dibuang; D-070): the whole filtered list, one question.
-  // Photos marked Simpan stay; the server skips those and returns the ids it really stored.
-  async function bulkDiscardAll() {
+  // "Buang semua" (Sudah di Arsip, Pernah dibuang; D-070): everything undecided in the current
+  // filter, asked fresh from the server, one question. The server skips units that left this
+  // category or got a decision meanwhile and returns the ids it really stored.
+  async function bulkDiscardAll(view) {
     if (viewer().isOpen || document.querySelector("dialog[open]") || blocked()) return;
-    const ids = grid.allIds.filter((id) => { const it = grid.byId(id); return !it || !it.decision; });
+    if (view === "keep" || view === "discard") { toast("Pilih Status Semua dulu, lalu Buang semua."); return; }
+    const lists = await Promise.all((view === "all" ? ["unseen", "seen"] : [view]).map((v) => grid.idsFor(v)));
+    const ids = lists.flat();
     if (!ids.length) { toast("Tidak ada lagi yang belum diputuskan di daftar ini."); return; }
     const ok = await confirmDialog({
       title: `Buang semua ${fmtNum(ids.length)} foto dan video ini?`,
-      body: "Berlaku untuk seluruh daftar sesuai filter, juga yang belum terlihat di layar. Yang sudah disimpan tidak berubah. File baru pindah ke Sampah saat Terapkan.",
+      body: "Berlaku untuk semua yang belum diputuskan sesuai filter, juga yang belum terlihat di layar. Yang sudah disimpan tidak berubah. File baru pindah ke Sampah saat Terapkan.",
       okLabel: "Buang semua",
       danger: true,
     });
@@ -179,14 +182,14 @@ export function createDecider({ category, grid, bar, toolbar, insp, viewer, scro
     const done = [];
     try {
       for (let at = 0; at < ids.length; at += BULK_MAX) {
-        const res = await api("POST", "/api/review/decisions", { unit_ids: ids.slice(at, at + BULK_MAX), decision: "discard" });
+        const res = await api("POST", "/api/review/decisions", { unit_ids: ids.slice(at, at + BULK_MAX), decision: "discard", category });
         markAll(res.unit_ids, "discard");
         done.push(...res.unit_ids);
       }
     } finally {
       busy = false;
       onChanged();
-      if (done.length) offerUndo(`${fmtNum(done.length)} foto dan video ditandai Buang`, done, UNDO);
+      offerUndo(done.length ? `${fmtNum(done.length)} foto dan video ditandai Buang` : "Tidak ada yang ditandai. Muat ulang halaman ini.", done, UNDO);
     }
   }
 

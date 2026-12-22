@@ -8,7 +8,7 @@ from arsipbersih import rediscard, twins
 from arsipbersih.classify import run_classify
 from arsipbersih.config import Settings
 from arsipbersih.db import new_id, open_db
-from arsipbersih.decisions import apply_category, record_bulk_discard
+from arsipbersih.decisions import apply_category, clear_unapplied, record, record_bulk_discard
 from arsipbersih.grouping import run_grouping
 from arsipbersih.web import queries
 
@@ -39,6 +39,15 @@ def _file(conn, uid, rel, sha, size, label, fid=None, kind="photo"):
     conn.execute("insert into files(id, unit_id, rel_path, orig_rel_path, size, kind, ext, source_label, sha256,"
                  " hash_status) values(?,?,?,?,?,?,?,?,?,'done')",
                  (fid or new_id(), uid, rel, rel, size, kind, rel.rsplit(".", 1)[-1], label, sha))
+    conn.commit()
+
+
+def _stamp(conn, root):
+    """Store the real size and mtime, as inventory does."""
+    for fid, rel in conn.execute("select id, rel_path from files").fetchall():
+        if (root / rel).exists():
+            st = (root / rel).stat()
+            conn.execute("update files set size=?, mtime_ns=? where id=?", (st.st_size, st.st_mtime_ns, fid))
     conn.commit()
 
 
@@ -114,6 +123,63 @@ def test_bulk_choice_survives_a_rescan(root, archived):
     assert conn.execute("select decision from decisions where unit_id=?", (copy,)).fetchone()[0] == "discard"
 
 
+@pytest.mark.parametrize("changed", ["Arsip/2024/2024-01/a.jpg", "_review/kiriman-chat/HP-2/a.jpg"])
+def test_apply_keeps_the_copy_when_either_side_was_edited(root, archived, changed):
+    conn, _, copy = archived
+    _stamp(conn, root)
+    _scan(conn, root)
+    record_bulk_discard(conn, [copy])
+    (root / changed).write_bytes(b"edited in Windows Photos")
+    r = apply_category(conn, root, "sudah-di-arsip")
+    assert (r.moved_units, r.skipped_units) == (0, 1)
+    assert conn.execute("select count(*) from decisions where unit_id=?", (copy,)).fetchone()[0] == 0
+
+
+def test_bulk_skips_units_that_left_the_category(root, archived, web):
+    conn, _, copy = archived
+    _scan(conn, root)
+    conn.execute("update units set primary_category='kiriman-chat' where id=?", (copy,))
+    conn.commit()
+    body = {"unit_ids": [copy], "decision": "discard", "category": "sudah-di-arsip"}
+    assert web.post("/api/review/decisions", json=body).json() == {"recorded": 0, "unit_ids": []}
+
+
+def test_pause_after_grouping_never_discards_both_copies(root, archived):
+    conn, kept, copy = archived
+    third = _unit(conn, root, "_review/kiriman-chat/HP-3/a.jpg", sha="h1", location="review", label="HP-3")
+    _scan(conn, root)
+    assert len(record_bulk_discard(conn, [copy, third])) == 2
+    conn.execute("update files set missing=1 where unit_id=?", (kept,))  # the Arsip photo vanished
+    conn.commit()
+    run_grouping(conn, Settings(), root)  # paused here: no classification
+    assert apply_category(conn, root, "duplikat-persis").moved_units == 0
+
+
+def test_live_photo_split_over_two_arsip_units_stays_a_duplicate(root, archived):
+    conn, _, copy = archived
+    _unit(conn, root, "Arsip/2024/2024-01/a.mov", sha="mov1", location="archive", label="HP-1")
+    _file(conn, copy, "_review/kiriman-chat/HP-2/a.mov", "mov1", 10, "HP-2", kind="video")
+    assert twins.archived_copies(conn) == {}
+
+
+def test_copy_follows_its_twin_into_the_trash(root, archived):
+    conn, kept, copy = archived
+    _scan(conn, root)
+    record_bulk_discard(conn, [copy])
+    conn.execute("update units set location='trash' where id=?", (kept,))
+    conn.execute("insert into decisions values(?, 'discard', '2026-12-22', 1)", (kept,))
+    conn.commit()
+    rediscard.refresh(conn, Settings())
+    assert _cat(conn, copy) == "pernah-dibuang"
+
+
+def test_undo_of_a_bulk_discard_leaves_a_later_keep(root, archived):
+    conn, _, copy = archived
+    record(conn, copy, "keep")
+    assert clear_unapplied(conn, [copy], "discard") == 0
+    assert clear_unapplied(conn, [copy]) == 1
+
+
 # --- Pernah dibuang ----------------------------------------------------------------------------
 
 def test_auto_archived_then_discarded_counts_as_discarded(root):
@@ -184,6 +250,64 @@ def test_also_like_a_photo_in_arsip_stays_in_duplikat(root):
     new = _small(conn, root)
     _scan(conn, root)
     assert _cat(conn, new) == "duplikat-versi"
+
+
+def test_trashed_copy_of_a_kept_photo_is_no_reference(root):
+    conn = open_db(root)
+    _discarded(conn, root)  # content t1 ...
+    _unit(conn, root, "Arsip/2024/2024-01/k.jpg", sha="t1", location="archive", label="HP-3")  # ... kept
+    new = _small(conn, root)
+    _scan(conn, root)
+    assert _cat(conn, new) != "mirip-pernah-dibuang"
+
+
+def test_device_that_discarded_the_same_content_is_not_another_device(root):
+    conn = open_db(root)
+    _discarded(conn, root)
+    _unit(conn, root, "_sampah/x/HP-2/a.jpg", sha="t1", location="trash", label="HP-2", discarded=True, phash=PH,
+          image=_screen(ROWS))
+    new = _small(conn, root)
+    _scan(conn, root)
+    assert _cat(conn, new) != "mirip-pernah-dibuang"
+
+
+def test_exact_copy_still_undecided_keeps_the_pair_together(root):
+    conn = open_db(root)
+    _discarded(conn, root)
+    old = _small(conn, root, label="HP-1", rel="Sumber/HP-1/WhatsApp/a.jpg")
+    new = _small(conn, root)  # same bytes as `old`
+    _scan(conn, root)
+    kinds = {r[0] for r in conn.execute("select unit_id from group_members")}
+    assert {old, new} <= kinds and _cat(conn, new) != "mirip-pernah-dibuang"
+
+
+def test_similar_video_is_flagged(root):
+    from arsipbersih.videoframes import VideoFrameData
+    from arsipbersih.grouping import UnitView, _hits
+
+    frames = {u: VideoFrameData(times=[0.0, 1.0, 2.0, 3.0, 4.0], phashes=[f"{(n + 1) * 0x1234567:016x}" for n in range(5)],
+                                lumas=[9.0] * 5, sharpness=[9.0] * 5, motion=[9.0] * 5) for u in ("fn", "fo")}
+
+    def video(uid, label, sha, name):
+        return UnitView(uid, "source", name, name, name, label, None, None, 640, 360, 9, None, None, None, None, 5.0,
+                        "video", sha)
+
+    conn = open_db(root)
+    for u in ("n", "o"):
+        conn.execute("insert into units(id, primary_file_id) values(?,?)", (u, "f" + u))
+    import arsipbersih.grouping as g
+    mp = pytest.MonkeyPatch()
+    mp.setattr(g, "load_video_frames", lambda c, ids: {i: frames[i] for i in ids})
+    try:
+        ok = lambda a, b: True  # noqa: E731
+        a, b = video("n", "HP-2", "v1", "VID-WA1.mp4"), video("o", "HP-1", "v2", "VID_1.mp4")
+        assert _hits(conn, Settings(), [a], [b], None, allowed=ok) == {"n": "o"}
+        assert _hits(conn, Settings(), [a], [b], None, allowed=lambda x, y: False) == {}
+        b.sha256 = "v1"
+        assert _hits(conn, Settings(), [a], [b], None, allowed=ok) == {}  # same bytes: Pernah dibuang
+        assert _hits(conn, Settings(), [a], [b], None) == {"n": "o"}  # but alive when it is not in trash
+    finally:
+        mp.undo()
 
 
 def test_flag_ends_when_the_discard_leaves_the_trash(root):

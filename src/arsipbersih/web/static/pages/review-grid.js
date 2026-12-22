@@ -110,7 +110,7 @@ const toolbar = mountToolbar(root, {
   active: view,
   onStatus: (v) => { view = v; prefs.view = v; savePrefs(); reload().catch(fail); },
   filters: [filters.el],
-  actions: DISCARD_ALL ? [el("button", { type: "button", class: "btn", onclick: onClick(() => { decider.bulkDiscardAll().catch(fail); }) }, "Buang semua")] : [],
+  actions: DISCARD_ALL ? [el("button", { type: "button", class: "btn", onclick: onClick(() => { decider.bulkDiscardAll(view).catch(fail); }) }, "Buang semua")] : [],
   sort: { value: sort, options: sortChoices.map(([value, text]) => ({ value, label: text })) },
   onSort: (v) => { sort = v; prefs.sort = v; savePrefs(); reload().catch(fail); },
   size: { value: prefs.size, max: SIZES.length - 1 },
@@ -244,7 +244,7 @@ const gridKeys = {
 };
 let unbindGrid = bindKeys(gridKeys);
 window.addEventListener("pagehide", () => { unbindGrid(); unbindGrid = () => {}; });
-window.addEventListener("pageshow", (ev) => { if (ev.persisted) unbindGrid = bindKeys(gridKeys); });
+window.addEventListener("pageshow", (ev) => { if (ev.persisted) { unbindGrid = bindKeys(gridKeys); decider.forgetLast(); reload().catch(fail); } });
 
 registerHelp([
   { title: "Review grid", keys: [["S", "Simpan foto terpilih, lalu ke foto berikutnya yang belum diputuskan"],

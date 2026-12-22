@@ -104,13 +104,19 @@ def correct_group(conn: sqlite3.Connection, settings, unit_id: str, grp: str) ->
 NO_BULK_DISCARD = frozenset({"dokumen-identitas"})
 
 
-def record_bulk_discard(conn: sqlite3.Connection, unit_ids: list[str]) -> list[str]:
+def record_bulk_discard(
+    conn: sqlite3.Connection, unit_ids: list[str], category: str | None = None
+) -> list[str]:
     """Discard every grid-category unit still in review that has no unapplied decision,
     in one transaction. Group categories are decided per group, never in bulk, and so is
     dokumen-identitas. An explicit Keep or Delete the owner has not applied yet is never
-    overwritten. Returns the ids of the units actually recorded."""
+    overwritten. With `category`, only units still in it: a page opened before an undo or a scan
+    must not discard photos that moved where the owner never looked.
+    Returns the ids of the units actually recorded."""
     ids = list(dict.fromkeys(unit_ids))
     grid = sorted(GRID_CATEGORIES - NO_BULK_DISCARD)
+    if category is not None:
+        grid = [category] if category in grid else []
     cats = ",".join("?" * len(grid))
     now = _now()
     from arsipbersih.ai.feedback import pin_units
@@ -136,8 +142,9 @@ def record_bulk_discard(conn: sqlite3.Connection, unit_ids: list[str]) -> list[s
     return recorded
 
 
-def clear_unapplied(conn: sqlite3.Connection, unit_ids: list[str]) -> int:
-    """Remove the unapplied decisions of exactly these units, in one transaction.
+def clear_unapplied(conn: sqlite3.Connection, unit_ids: list[str], only: str | None = None) -> int:
+    """Remove the unapplied decisions of exactly these units (with `only`, just that decision),
+    in one transaction.
     Applied decisions are history and stay. Returns the number removed."""
     from arsipbersih.ai.feedback import withdraw
 
@@ -148,8 +155,12 @@ def clear_unapplied(conn: sqlite3.Connection, unit_ids: list[str]) -> int:
             part = ids[i : i + _CHUNK]
             marks = ",".join("?" * len(part))
             n += conn.execute(
-                f"delete from decisions where applied=0 and unit_id in ({marks})", part
+                f"delete from decisions where applied=0 and unit_id in ({marks})"
+                " and (? is null or decision = ?)", [*part, only, only]
             ).rowcount
+        if only is not None:  # a decision that stays keeps its AI confirmation
+            left = {r[0] for r in conn.execute("select unit_id from decisions where applied=0")}
+            ids = [u for u in ids if u not in left]
         withdraw(conn, ids)
     return n
 
@@ -274,6 +285,10 @@ def _locations(conn: sqlite3.Connection, ids: list[str]) -> dict[str, str]:
     return out
 
 
+def _in_category(conn: sqlite3.Connection, category: str) -> set[str]:
+    return {r[0] for r in conn.execute("select id from units where primary_category=?", (category,))}
+
+
 def apply_category(
     conn: sqlite3.Connection, root: Path, category: str, expected_fingerprint: str | None = None
 ) -> BatchResult:
@@ -284,10 +299,16 @@ def apply_category(
     if expected_fingerprint is not None and apply_fingerprint(keep, discard) != expected_fingerprint:
         raise ApplyContentChanged(category)
     skipped: list[tuple[str, str]] = []
-    if category == ARCHIVED:  # a copy only goes while its twin really is in Arsip
-        lost = without_twin(conn, root, discard)
-        skipped += [(uid, "kembarannya tidak ada lagi di Arsip, tidak dibuang") for uid in sorted(lost)]
+    # A copy only goes while its twin really is in Arsip, whichever category is applied.
+    lost = without_twin(conn, root, [uid for uid in discard if uid in _in_category(conn, ARCHIVED)])
+    if lost:
         discard = [uid for uid in discard if uid not in lost]
+        for uid in sorted(lost):
+            row = conn.execute("select rel_path from files f join units u on u.primary_file_id = f.id"
+                               " where u.id=?", (uid,)).fetchone()
+            skipped.append((uid, f"{row[0] if row else uid}: kembarannya di Arsip hilang atau berubah,"
+                                 " jadi tidak dibuang. Scan ulang dulu."))
+        clear_unapplied(conn, sorted(lost))
     moves = plan_apply(conn, root, keep, discard, skipped)
     result = execute(conn, root, moves, "apply", f"apply {category}")
     result.errors.extend(f"journal: {e}" for e in journal_errors)

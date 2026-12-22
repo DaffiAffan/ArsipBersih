@@ -442,12 +442,20 @@ def _video_version_groups(
 
 
 def _hits(conn: sqlite3.Connection, settings: Settings, units: list[UnitView], others: list[UnitView],
-          detail: _DetailCheck, progress=None, *, other_device: bool = False) -> dict[str, str]:
-    """{unit id: closest of `others` that is another version of the same photo or video}, by the
-    rules of Duplikat beda versi. With `other_device`, only across different source labels."""
+          detail: _DetailCheck, progress=None, *, allowed=None) -> dict[str, str]:
+    """{unit id: closest of `others` that is another version of the same photo or video}.
 
-    def allowed(a: UnitView, b: UnitView) -> bool:
-        return not other_device or a.source_label != b.source_label
+    With `allowed(unit, other)` (looking for discards): the rules of Duplikat beda versi, the
+    HIT_CANDIDATES closest only; a miss is safe. Without it (looking for anything alive): no cap,
+    and the same bytes or a separate shot of the same scene count too, so doubt means "alive"."""
+    alive = allowed is None
+
+    def same(a: UnitView, b: UnitView) -> bool:
+        if not alive:
+            return _same_photo(a, b, detail)
+        if a.sha256 and a.sha256 == b.sha256:
+            return True
+        return abs(_aspect(a) - _aspect(b)) <= ASPECT_TOLERANCE and detail.close(a, b)
 
     out: dict[str, str] = {}
     left = [u for u in units if u.kind == "photo" and u.phash and _aspect(u) is not None]
@@ -458,13 +466,14 @@ def _hits(conn: sqlite3.Connection, settings: Settings, units: list[UnitView], o
         for u in left:
             dist = np.bitwise_count(hashes ^ np.uint64(phash_int(u.phash)))
             close = np.nonzero(dist <= settings.phash_version_max)[0]
-            cand = [right[j] for j in close[np.argsort(dist[close], kind="stable")] if allowed(u, right[j])][:HIT_CANDIDATES]
+            cand = [right[j] for j in close[np.argsort(dist[close], kind="stable")] if alive or allowed(u, right[j])]
+            cand = cand if alive else cand[:HIT_CANDIDATES]
             if cand:
                 near.append((u, cand))
         for n, (u, cand) in enumerate(near, 1):
             if progress is not None and (n % PROGRESS_EVERY == 0 or n == len(near)):
                 progress(n, len(near))
-            best = next((o for o in cand if _same_photo(u, o, detail)), None)
+            best = next((o for o in cand if same(u, o)), None)
             if best is not None:
                 out[u.unit_id] = best.unit_id
 
@@ -474,17 +483,25 @@ def _hits(conn: sqlite3.Connection, settings: Settings, units: list[UnitView], o
         primary = {r[0]: r[1] for r in conn.execute("select id, primary_file_id from units")}
         loaded = load_video_frames(conn, [primary[uid] for uid in (*vids, *refs)])
         frames = {uid: loaded[primary[uid]] for uid in (*vids, *refs) if primary[uid] in loaded}
+        closest: dict[str, float] = {}
         for x, y in candidate_pairs(frames):
             if (x in vids) == (y in vids):
                 continue
             a, b = (x, y) if x in vids else (y, x)
             u, o = vids[a], refs[b]
-            if a in out or not allowed(u, o) or (u.sha256 and u.sha256 == o.sha256):
+            if u.sha256 and u.sha256 == o.sha256:
+                if alive:
+                    out[a], closest[a] = b, 2.0
                 continue
-            rel, _ = pair_relation(frames[a], frames[b], u.duration_s, o.duration_s,
+            chapter = gopro_clip_id(posixpath.splitext(u.filename)[0])
+            if chapter is not None and chapter == gopro_clip_id(posixpath.splitext(o.filename)[0]):
+                continue  # chapters of one GoPro recording
+            if not alive and not allowed(u, o):
+                continue
+            rel, m = pair_relation(frames[a], frames[b], u.duration_s, o.duration_s,
                                    settings.video_frame_phash_max)
-            if rel == "duplicate":
-                out[a] = b
+            if rel == "duplicate" and m.matched_fraction > closest.get(a, -1.0):
+                out[a], closest[a] = b, m.matched_fraction
     return out
 
 
@@ -493,17 +510,32 @@ def _similar_to_discarded(conn: sqlite3.Connection, settings: Settings, views: l
     """{unit id: discarded unit} for undecided units that look like something discarded on ANOTHER
     device (D-070). One that also looks like a photo in Arsip, or like one still being decided,
     stays in Duplikat: there the owner picks the best version."""
+    from .rediscard import discarded_hashes
     from .twins import SIMILAR, eligible_units
 
-    gone = {r[0] for r in conn.execute(
-        "select unit_id from decisions where decision = 'discard' and applied = 1")}
-    trash = [u for u in load_unit_views(conn, trash=True) if u.unit_id in gone]
+    # Only content the owner really gave up: a trashed copy of a kept photo is no reference.
+    gone = discarded_hashes(conn)
+    trash = [u for u in load_unit_views(conn, trash=True) if u.sha256 in gone]
     if not trash:
         return {}
+    devices: dict[str, set[str | None]] = defaultdict(set)
+    for sha, label in conn.execute(
+        "select f.sha256, f.source_label from files f join units u on u.primary_file_id = f.id"
+        " where u.location = 'trash' and f.sha256 is not null"
+    ):
+        devices[sha].add(label)
+
+    def allowed(u: UnitView, o: UnitView) -> bool:
+        if u.source_label in devices[o.sha256]:
+            return False  # its own device discarded this content: versions there were seen together
+        # Same camera and size, another moment: separate shots, also when a copy moved devices.
+        return not (u.make and (u.make, u.model, u.width, u.height) == (o.make, o.model, o.width, o.height)
+                    and u.taken_at and o.taken_at and u.taken_at != o.taken_at)
+
     ok = eligible_units(conn, SIMILAR)
     most = max(t.file_count for t in trash)  # never a unit with more files than what was discarded
     cand = [u for u in views if u.unit_id in ok and u.file_count <= most]
-    hits = _hits(conn, settings, cand, trash, detail, progress, other_device=True)
+    hits = _hits(conn, settings, cand, trash, detail, progress, allowed=allowed)
     files = {u.unit_id: u.file_count for u in (*trash, *cand)}
     hits = {uid: t for uid, t in hits.items() if files[uid] <= files[t]}
     if hits:
@@ -653,4 +685,9 @@ def run_grouping(
         after = _group_signatures(conn)
         stale = [(u,) for u, sig in before.items() if after.get(u) != sig]
         conn.executemany("delete from decisions where unit_id=? and applied=0", stale)
+        # A Buang given outside any group must not count in the group the unit just joined, also
+        # when the scan is paused before classification (which clears it on a category change).
+        joined = [(u,) for u in after if u not in before]
+        conn.executemany(
+            "delete from decisions where unit_id=? and applied=0 and decision='discard'", joined)
     return GroupingResult(exact=len(exact), version=len(version), burst=len(burst))
