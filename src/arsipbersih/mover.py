@@ -380,7 +380,9 @@ def _run_batch(
     label: str,
     plan: list[tuple[UnitMove, list[str] | None]],
     after_batch=None,
+    progress=None,
 ) -> BatchResult:
+    """`progress(done, total)` after every unit, when given (units, not files)."""
     plan = [(um, originals) for um, originals in plan if um.files]
     if not plan:
         return BatchResult("", 0, 0, [])  # nothing to move: no empty batch row
@@ -393,13 +395,15 @@ def _run_batch(
         )
     result = BatchResult(batch_id, 0, 0, [])
     try:
-        for um, originals in plan:
+        for n, (um, originals) in enumerate(plan, 1):
             errors = _run_unit(conn, root, batch_id, um, originals)
             if errors:
                 result.failed_units += 1
                 result.errors.extend(errors)
             else:
                 result.moved_units += 1
+            if progress is not None:
+                progress(n, len(plan))
     finally:
         if after_batch is not None:
             after_batch(batch_id)  # also on Ctrl+C: restored units must not keep stale state
@@ -444,13 +448,15 @@ def check_space(root: Path, moves: list[UnitMove]) -> None:
 
 
 def execute(
-    conn: sqlite3.Connection, root: Path, moves: list[UnitMove], kind: str, label: str
+    conn: sqlite3.Connection, root: Path, moves: list[UnitMove], kind: str, label: str,
+    progress=None,
 ) -> BatchResult:
     """Move units as one journaled batch. Raises InsufficientSpace before moving anything.
 
     With nothing to move, no batch row is written and `batch_id` is empty.
     """
-    return _run_batch(conn, _norm(root), kind, label, [(um, None) for um in moves])
+    return _run_batch(conn, _norm(root), kind, label, [(um, None) for um in moves],
+                      progress=progress)
 
 
 # --- reconcile ---------------------------------------------------------------------------

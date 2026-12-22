@@ -17,8 +17,12 @@ from arsipbersih.report import build_report, verify
 def test_full_scan_rapikan_verify(root, mini_collection):
     s = run_scan(root)
     assert not s.stopped and s.categories["rusak"] == 1 and s.categories["duplikat-persis"] == 1
-    r = rapikan(root)
+    seen = []
+    r = rapikan(root, progress=seen.append)
     assert r.failed_units == 0
+    moves = [p for p in seen if p.stage == "move"]
+    assert moves[-1].done == moves[-1].total == r.moved_units  # G13: the job shows units done / total
+    assert seen[-1].stage == "xmp"
     conn = open_db(root)
     assert verify(conn, root).ok
     assert (root / "Arsip/2023/2023-08 Rinjani").is_dir()

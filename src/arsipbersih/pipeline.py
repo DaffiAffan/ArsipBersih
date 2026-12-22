@@ -133,8 +133,7 @@ def _scan_stages(conn, root: Path, settings, summary: ScanSummary, begin, stoppe
     reconcile(conn, root, journal_errors)  # settle any interrupted batch first
     summary.warnings.extend(f"journal: {e}" for e in journal_errors)
 
-    begin("inventory")
-    summary.inventory = run_inventory(conn, root)
+    summary.inventory = run_inventory(conn, root, begin("inventory"))
     summary.warnings.extend(_inventory_warnings(summary.inventory))
     if stopped():
         return
@@ -190,8 +189,7 @@ def _scan_stages(conn, root: Path, settings, summary: ScanSummary, begin, stoppe
     if stopped():
         return
 
-    begin("grouping")
-    run_grouping(conn, settings, root)
+    run_grouping(conn, settings, root, begin("grouping"))
     if stopped():
         return
 
@@ -276,8 +274,10 @@ def run_scan(
         conn.close()
 
 
-def rapikan(root: Path) -> BatchResult:
-    """Move every source unit to Arsip/ or _review/ as one journaled batch."""
+def rapikan(root: Path, progress: Callable[[Progress], None] | None = None) -> BatchResult:
+    """Move every source unit to Arsip/ or _review/ as one journaled batch.
+
+    `progress` gets stage "move" (units done / total) and then "xmp" (date sidecars, no count)."""
     root = Path(root)
     conn = open_db(root)
     try:
@@ -292,12 +292,15 @@ def rapikan(root: Path) -> BatchResult:
         if not moves:
             return BatchResult("", 0, 0, notes, skipped_units=len(skipped))
         check_space(root, moves)
-        result = execute(conn, root, moves, "rapikan", label=f"rapikan {date.today().isoformat()}")
+        result = execute(conn, root, moves, "rapikan", label=f"rapikan {date.today().isoformat()}",
+                         progress=_reporter("move", progress))
         remove_empty_dirs(root / SOURCE_DIR)
         # Folders that redated moves left behind (Arsip/Tanpa-Tanggal/<label>, an old month).
         for d in sorted({posixpath.dirname(fm.src_rel) for um in moves if um.reason for fm in um.files}):
             remove_empty_parents(root, d)
         result.errors.extend(notes)
+        if progress is not None:
+            progress(Progress("xmp", 0, 0, None))
         write_dates_after_move(
             conn, root, [um.unit_id for um in moves if um.to_location == "archive"], result.errors
         )

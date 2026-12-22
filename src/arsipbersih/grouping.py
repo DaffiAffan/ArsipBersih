@@ -29,6 +29,11 @@ ASPECT_TOLERANCE = 0.02
 DETAIL_PX = 768
 DETAIL_BLOCK = 32
 DETAIL_CACHE = 128  # decoded images kept at once (<= ~1 MB each)
+# Names the comparison stored in detail_checks: bump the version when _measure() or
+# visual._load_rgb() changes, or old distances would be reused silently.
+DETAIL_METHOD = f"zblock-v1-{DETAIL_PX}-{DETAIL_BLOCK}"
+DETAIL_FLUSH = 200  # new distances kept in memory before they are committed
+PROGRESS_EVERY = 100  # pHash-close pairs between progress reports
 
 _PIXEL_BURST_ID = re.compile(r"_BURST(\d{8,})", re.IGNORECASE)
 _BURST_MARKER = re.compile(r"_BURST\d{1,7}|_COVER", re.IGNORECASE)
@@ -279,10 +284,34 @@ class _DetailCheck:
     (resized, recompressed) stays close in every 32-px block; different text does not.
     """
 
-    def __init__(self, root: Path, max_diff: float):
+    def __init__(self, root: Path, max_diff: float, conn: sqlite3.Connection | None = None):
         self.root = Path(root)
         self.max_diff = max_diff
         self._cache: OrderedDict[str, Image.Image | None] = OrderedDict()
+        # Distances from earlier scans, by sorted sha256 pair (G10: decoding is ~99% of grouping).
+        self._known: dict[tuple[str, str], float] = {}
+        self.new: list[tuple[str, str, str, float]] = []
+        self._conn = conn
+        if conn is not None:
+            with conn:  # drop distances of an old method or of content no file has any more
+                conn.execute(
+                    "delete from detail_checks where method <> ?"
+                    " or sha_a not in (select sha256 from files where sha256 is not null)"
+                    " or sha_b not in (select sha256 from files where sha256 is not null)",
+                    (DETAIL_METHOD,))
+            self._known = {(r[0], r[1]): r[2] for r in conn.execute(
+                "select sha_a, sha_b, distance from detail_checks where method=?", (DETAIL_METHOD,))}
+
+    def save(self) -> None:
+        """Commit the distances computed so far: also every DETAIL_FLUSH, so an interrupted
+        first grouping (Ctrl+C) keeps what it already decoded. The rows are a cache only."""
+        if self._conn is None or not self.new:
+            return
+        with self._conn:
+            self._conn.executemany(
+                "insert or ignore into detail_checks(sha_a, sha_b, method, distance)"
+                " values(?,?,?,?)", self.new)
+        self.new = []
 
     def _gray(self, u: UnitView) -> Image.Image | None:
         if u.unit_id in self._cache:
@@ -300,6 +329,18 @@ class _DetailCheck:
         return img
 
     def distance(self, a: UnitView, b: UnitView) -> float | None:
+        key = tuple(sorted((a.sha256, b.sha256))) if a.sha256 and b.sha256 else None
+        if key in self._known:
+            return self._known[key]
+        d = self._measure(a, b)
+        if key is not None and d is not None:  # unreadable now may read later: not stored
+            self._known[key] = d
+            self.new.append((key[0], key[1], DETAIL_METHOD, d))
+            if len(self.new) >= DETAIL_FLUSH:
+                self.save()
+        return d
+
+    def _measure(self, a: UnitView, b: UnitView) -> float | None:
         ia, ib = self._gray(a), self._gray(b)
         if ia is None or ib is None:
             return None
@@ -336,14 +377,18 @@ def _exact_groups(views: list[UnitView]) -> list[tuple[list[UnitView], str]]:
 
 
 def _photo_version_groups(
-    photos: list[UnitView], max_dist: int, detail: _DetailCheck | None = None
+    photos: list[UnitView], max_dist: int, detail: _DetailCheck | None = None, progress=None
 ) -> list[list[UnitView]]:
+    """`progress(done, total)` over the pHash-close pairs, every PROGRESS_EVERY pairs."""
     cand = [u for u in photos if u.phash and _aspect(u) is not None]
     if len(cand) < 2:
         return []
     hashes = np.array([phash_int(u.phash) for u in cand], dtype=np.uint64)
     edges: dict[tuple[str, str], int] = {}
-    for i, j in find_close_pairs(hashes, max_dist):
+    pairs = find_close_pairs(hashes, max_dist)
+    for n, (i, j) in enumerate(pairs, 1):
+        if progress is not None and (n % PROGRESS_EVERY == 0 or n == len(pairs)):
+            progress(n, len(pairs))
         a, b = cand[i], cand[j]
         if abs(_aspect(a) - _aspect(b)) > ASPECT_TOLERANCE:
             continue
@@ -448,7 +493,7 @@ def _group_signatures(conn: sqlite3.Connection) -> dict[str, set[tuple]]:
 
 
 def run_grouping(
-    conn: sqlite3.Connection, settings: Settings, root: Path | None = None
+    conn: sqlite3.Connection, settings: Settings, root: Path | None = None, progress=None
 ) -> GroupingResult:
     """Rebuild all groups. With `root`, pHash-close photos also pass a pixel-detail check.
     Copies of discarded media (Pernah dibuang) join no group: they have their own category."""
@@ -468,8 +513,8 @@ def run_grouping(
     photos = [u for u in pool if u.kind == "photo"]
     videos = [u for u in pool if u.kind == "video"]
 
-    detail = _DetailCheck(root, settings.version_detail_max) if root is not None else None
-    version = _photo_version_groups(photos, settings.phash_version_max, detail)
+    detail = _DetailCheck(root, settings.version_detail_max, conn) if root is not None else None
+    version = _photo_version_groups(photos, settings.phash_version_max, detail, progress)
     video_groups, clips = _video_version_groups(conn, videos, settings.video_frame_phash_max)
     version += video_groups
     for members in version:
@@ -490,6 +535,8 @@ def run_grouping(
                                              -len(u.orig_rel_path), u.unit_id))
         planned.append(("mirip-beruntun", members, keeper.unit_id))
 
+    if detail is not None:
+        detail.save()
     with conn:
         before = _group_signatures(conn)
         conn.execute("delete from group_members")

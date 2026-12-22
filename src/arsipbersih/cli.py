@@ -207,15 +207,7 @@ def _scan(root: Path, workers: Optional[int]) -> None:
         finally:
             conn.close()
     stop = threading.Event()
-    last: dict = {}
-
-    def show(p: Progress) -> None:
-        now = time.monotonic()
-        final = p.total > 0 and p.done >= p.total
-        if not final and now - last.get(p.stage, -1.0) < 0.5:
-            return
-        last[p.stage] = now
-        typer.echo(f"[{p.stage}] {p.done}/{p.total}{_fmt_eta(p.eta_s)}")
+    show = _progress_printer()
 
     previous = None
     try:
@@ -325,6 +317,24 @@ def tidy(
         _tidy(root, yes)
 
 
+def _progress_printer():
+    """A Progress callback that prints `[stage] done/total, ETA` at most twice a second."""
+    last: dict = {}
+
+    def show(p: Progress) -> None:
+        now = time.monotonic()
+        final = p.total > 0 and p.done >= p.total
+        if not final and now - last.get(p.stage, -1.0) < 0.5:
+            return
+        last[p.stage] = now
+        if p.total == 0 and p.done > 0:  # a stage that cannot know its total yet (inventory)
+            typer.echo(f"[{p.stage}] {p.done} files so far")
+        else:
+            typer.echo(f"[{p.stage}] {p.done}/{p.total}{_fmt_eta(p.eta_s)}")
+
+    return show
+
+
 def _tidy(root: Path, yes: bool) -> None:
     conn = open_db(root)
     try:
@@ -340,7 +350,7 @@ def _tidy(root: Path, yes: bool) -> None:
         typer.echo("Cancelled. Nothing was moved.")
         return
     try:
-        result = rapikan(root)
+        result = rapikan(root, progress=_progress_printer())
     except (ScanIncomplete, PendingMoves) as e:
         typer.echo(str(e))
         raise typer.Exit(1)

@@ -113,8 +113,13 @@ def _pick(cands: list, rel: str):
     return next((c for c in cands if not c["purged"]), cands[0])
 
 
-def run_inventory(conn: sqlite3.Connection, root: Path) -> InventoryResult:
+PROGRESS_EVERY = 500  # files between progress reports (the total is unknown until the walk ends)
+
+
+def run_inventory(conn: sqlite3.Connection, root: Path, progress=None) -> InventoryResult:
+    """`progress(done, 0)` every PROGRESS_EVERY files walked, then `progress(n, n)` at the end."""
     root = Path(root)
+    walked = 0
     result = InventoryResult()
     known: dict[str, list] = {}
     for r in conn.execute("select id, rel_path, size, mtime_ns, missing, purged from files"):
@@ -133,6 +138,9 @@ def run_inventory(conn: sqlite3.Connection, root: Path) -> InventoryResult:
         if not top_abs.is_dir():
             continue
         for abs_path, rel, size, mtime_ns in _walk(top_abs, top, result):
+            walked += 1
+            if progress is not None and walked % PROGRESS_EVERY == 0:
+                progress(walked, 0)
             key = _path_key(rel)
             cands = known.get(key)
             row = _pick(cands, rel) if cands else None
@@ -182,6 +190,8 @@ def run_inventory(conn: sqlite3.Connection, root: Path) -> InventoryResult:
                 if len(inserts) >= BATCH_SIZE:
                     flush()
     flush()
+    if progress is not None:
+        progress(walked, walked)
 
     # Rows the walk did not see: Sumber/Arsip rows are gone, _review/_sampah rows were never
     # walked. A direct existence test covers both.

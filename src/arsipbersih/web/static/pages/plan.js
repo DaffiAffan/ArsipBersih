@@ -1,6 +1,6 @@
 import { api, el } from "/static/core/api.js";
 import { fmtBytes, fmtNum } from "/static/core/format.js";
-import { watchJob } from "/static/components/jobbar.js";
+import { progressText, watchJob } from "/static/components/jobbar.js";
 import { confirmDialog, modalDialog } from "/static/components/dialog.js";
 import { CATEGORY_LABELS } from "/static/components/labels.js";
 import { reviewNav } from "/static/components/sidebar.js";
@@ -10,6 +10,7 @@ const $ = (id) => document.getElementById(id);
 const checked = new Set();
 let data = null;
 let tidyJobSeen = false;
+let tidyRunning = false; // set by watchJob; render() must not re-enable the button meanwhile
 let openMenu = null;
 
 function showError(msg) {
@@ -173,7 +174,8 @@ function render() {
   $("events-empty").hidden = data.events.length > 0;
   $("summary").replaceChildren(...summaryBlock(s));
   const ok = s.scan_done && s.space_ok;
-  $("tidy-btn").disabled = !ok;
+  $("tidy-btn").disabled = !ok || tidyRunning;
+  if (tidyRunning) return; // the job tick owns the hint while Rapikan runs
   $("tidy-hint").textContent = !s.scan_done
     ? "Scan terakhir belum selesai. Jalankan scan lagi dulu."
     : !s.space_ok ? "Ruang disk belum cukup." : "";
@@ -212,7 +214,16 @@ function showResult(st) {
 }
 
 watchJob((st) => {
-  if (st.kind !== "tidy" || !tidyJobSeen) return;
+  if (st.kind !== "tidy") return;
+  tidyRunning = st.status === "running";
+  if (tidyRunning) {
+    // Also when the page was opened (or reloaded) while Rapikan runs.
+    tidyJobSeen = true;
+    $("tidy-btn").disabled = true;
+    $("tidy-hint").textContent = `Sedang merapikan${st.progress ? ` · ${progressText(st.progress)}` : "…"}`;
+    return;
+  }
+  if (!tidyJobSeen) return;
   if (st.status === "done") { tidyJobSeen = false; showResult(st); load(); reviewNav.refresh(); }
   else if (st.status === "failed") { tidyJobSeen = false; showError(st.error || "Merapikan gagal."); load(); reviewNav.refresh(); }
 });

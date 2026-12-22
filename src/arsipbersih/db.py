@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .layout import STATE_DIR, long_path
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 VIDEO_META_REFRESH_KEY = "video_meta_refresh"
 BACKFILL_KEY = "fase16_backfill_done"
 BUSY_TIMEOUT_MS = 30_000
@@ -251,6 +251,17 @@ create table if not exists video_clips (
     offset_s real,
     created_at text
 );
+
+-- pHash-close photo pairs already compared block by block (grouping._DetailCheck), keyed by
+-- content so a rescan does not decode them again; `method` names the comparison, so a changed
+-- comparison starts fresh instead of reusing distances it did not compute.
+create table if not exists detail_checks (
+    sha_a text not null,
+    sha_b text not null,
+    method text not null,
+    distance real not null,
+    primary key (sha_a, sha_b, method)
+) without rowid;
 
 -- Dropped and recreated on every schema run so the definition can change across versions.
 drop view if exists unit_dates;

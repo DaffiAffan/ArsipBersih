@@ -244,6 +244,30 @@ def test_detail_check_splits_same_layout_screens(root, conn_with):
     assert names == {"IMG-20230114-WA0001.jpg", "IMG-20230114-WA0003.jpg"}
 
 
+def test_detail_check_reuses_stored_distances_on_rescan(root, conn_with):
+    base = root / "Sumber/HP/WhatsApp"
+    a = _screen(base / "IMG-20230114-WA0001.jpg", ["abcdefgh", "abc", "abcdef"])
+    _screen(base / "IMG-20230114-WA0002.jpg", ["ab", "abcdefghijk", "abcd"])
+    a.resize((640, 360)).save(base / "IMG-20230114-WA0003.jpg", quality=60)
+    conn = conn_with([
+        dict(name=f"IMG-20230114-WA000{i}.jpg", path="Sumber/HP/WhatsApp", phash="05942bfeeaf4ea01",
+             w=w, h=h, sha=f"s{i}")
+        for i, (w, h) in ((1, (1280, 720)), (2, (1280, 720)), (3, (640, 360)))
+    ])
+    seen = []
+    assert run_grouping(conn, Settings(), root, lambda d, t: seen.append((d, t))).version == 1
+    assert seen[-1] == (3, 3)  # G10: grouping reports pHash-close pairs done / total
+    assert conn.execute("select count(*) from detail_checks").fetchone()[0] == 3
+    with conn:  # content no file has any more, and a distance from an older comparison
+        conn.execute("insert into detail_checks values('gone-a', 'gone-b', 'zblock-v1-768-32', 0.0)")
+        conn.execute("insert into detail_checks values('s1', 's3', 'old-method', 0.5)")
+    for f in base.iterdir():
+        f.unlink()  # a rescan must not need the pixels again
+    assert run_grouping(conn, Settings(), root).version == 1
+    assert member_count(conn, "duplikat-versi") == 2
+    assert conn.execute("select count(*) from detail_checks").fetchone()[0] == 3  # stale rows dropped
+
+
 def test_detail_check_refuses_unreadable_files(root, conn_with):
     conn = conn_with([
         dict(name="IMG_1.jpg", phash="f0f0f0f0f0f0f0f0", w=4000, h=3000, sha="u1"),

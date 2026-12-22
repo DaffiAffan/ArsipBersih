@@ -63,6 +63,14 @@ def test_execute_moves_journals_and_updates(root):
     assert conn.execute("select status from moves").fetchone()[0] == "done"
 
 
+def test_execute_reports_progress_per_unit(root):
+    conn = open_db(root); uid, fid = _one_unit(conn, root)
+    seen = []
+    execute(conn, root, [UnitMove(uid, "archive", [FileMove(fid, "Sumber/HP/DCIM/IMG_1.jpg", "Arsip/IMG_1.jpg")])],
+            "rapikan", "t", progress=lambda done, total: seen.append((done, total)))
+    assert seen == [(1, 1)]
+
+
 def test_never_overwrites(root):
     conn = open_db(root); uid, fid = _one_unit(conn, root)
     (root / "Arsip").mkdir(); (root / "Arsip/IMG_1.jpg").write_bytes(b"other")
