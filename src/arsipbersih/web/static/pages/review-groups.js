@@ -302,7 +302,7 @@ registerHelp([
     ["← → / A F", "Pindah foto di grup"], ["S", "Simpan foto terpilih"], ["D", "Buang foto terpilih"],
     ["R", "Kembalikan foto terpilih ke belum diputuskan"],
     ["Enter", "Ikuti saran untuk grup ini, lalu ke grup berikutnya"],
-    ["X", "Buang semua foto di grup ini (juga yang ditandai simpan), lalu ke grup berikutnya"],
+    ["X", "Buang semua foto di grup ini (juga yang ditandai simpan), lalu ke grup berikutnya. Foto yang pernah kamu simpan dan sudah di Arsip tidak ikut dibuang."],
     ["Spasi", "Layar penuh (banding dengan yang disarankan disimpan); setelah kontrol video diklik: putar/jeda"],
     ["Z", "Zoom bareng: semua foto di grup di-zoom dan digeser serentak"], ["I", "Buka/tutup panel info"], ["?", "Bantuan ini"]] },
   { title: "Penanda", keys: [["Saran: simpan", "Hanya saran. Foto tetap terang sampai kamu memutuskan."],
