@@ -156,6 +156,11 @@ def device_rows(conn: sqlite3.Connection) -> list[DeviceRow]:
         row(r["lbl"]).dup_of_archive = r["n"]
     for r in conn.execute(
         "select pf.source_label lbl, count(*) n from units u join files pf on pf.id = u.primary_file_id"
+        " where u.primary_category = 'sudah-di-arsip' group by 1"
+    ):
+        row(r["lbl"]).dup_of_archive += r["n"]
+    for r in conn.execute(
+        "select pf.source_label lbl, count(*) n from units u join files pf on pf.id = u.primary_file_id"
         " where u.primary_category = 'pernah-dibuang' group by 1"
     ):
         row(r["lbl"]).rediscarded = r["n"]

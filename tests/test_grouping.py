@@ -7,7 +7,7 @@ import pytest
 
 from arsipbersih.config import Settings
 from arsipbersih.decisions import record
-from arsipbersih.grouping import (choose_keeper_version, find_close_pairs, has_camera_data,
+from arsipbersih.grouping import (choose_keeper_exact, choose_keeper_version, find_close_pairs, has_camera_data,
                                   load_unit_views, run_grouping)
 from arsipbersih.pathrules import has_camera_name, is_chat, is_trash, segments_of
 
@@ -37,9 +37,9 @@ def test_exact_keeper_prefers_archive_then_camera_original(conn_with):
         dict(name="IMG_20230812_143022.jpg", path="Sumber/HP/DCIM/Camera", sha="aa", loc="source", make="samsung"),
         dict(name="IMG_20230812_143022.jpg", path="Arsip/2023/2023-08", sha="aa", loc="archive"),
     ])
-    run_grouping(conn, Settings())
-    g = conn.execute("select suggested_keep_unit_id from groups where kind='duplikat-persis'").fetchone()[0]
-    assert unit_location(conn, g) == "archive"
+    assert unit_location(conn, choose_keeper_exact(load_unit_views(conn))) == "archive"
+    run_grouping(conn, Settings())  # exact copies of Arsip have their own category (D-070)
+    assert conn.execute("select count(*) from groups").fetchone()[0] == 0
 
 
 def test_exact_keeper_prefers_raw_jpg_unit_over_archived_bare_copy(conn_with):

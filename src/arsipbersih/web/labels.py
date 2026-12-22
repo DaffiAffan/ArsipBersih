@@ -5,6 +5,8 @@ from __future__ import annotations
 CATEGORY_LABELS = {
     "rusak": "Rusak (corrupt)",
     "pernah-dibuang": "Pernah dibuang",
+    "sudah-di-arsip": "Sudah di Arsip",
+    "mirip-pernah-dibuang": "Mirip pernah dibuang",
     "duplikat-persis": "Duplikat identik",
     "duplikat-versi": "Duplikat beda versi",
     "mirip-beruntun": "Burst / mirip",
@@ -24,7 +26,7 @@ CATEGORY_LABELS = {
 }
 
 CATEGORY_GROUPS: tuple[tuple[str, str, tuple[str, ...]], ...] = (
-    ("duplikat", "Duplikat", ("pernah-dibuang", "duplikat-persis", "duplikat-versi", "mirip-beruntun")),
+    ("duplikat", "Duplikat", ("sudah-di-arsip", "pernah-dibuang", "mirip-pernah-dibuang", "duplikat-persis", "duplikat-versi", "mirip-beruntun")),
     ("dokumen", "Dokumen", ("dokumen-identitas", "dokumen-keuangan", "dokumen-kertas")),
     ("kiriman", "Kiriman & layar", ("kiriman-chat", "screenshot", "download-meme")),
     (
@@ -56,7 +58,16 @@ CATEGORY_HELP = {
     "rusak": f"File yang tidak bisa dibuka atau rusak. {_GRID_TAIL}",
     "pernah-dibuang": (
         "Foto atau video yang sama persis dengan yang sudah pernah kamu buang, misalnya dari HP"
-        f" yang di-scan belakangan. Boleh dibuang sekaligus dengan Shift+D. {_GRID_TAIL}"
+        f" yang di-scan belakangan. Boleh dibuang sekaligus dengan tombol Buang semua. {_GRID_TAIL}"
+    ),
+    "sudah-di-arsip": (
+        "Salinan yang sama persis dengan foto atau video di Arsip. Yang di Arsip tidak ikut berubah,"
+        f" jadi salinan ini boleh dibuang sekaligus dengan tombol Buang semua. {_GRID_TAIL}"
+    ),
+    "mirip-pernah-dibuang": (
+        "Versi lain dari foto atau video yang dulu kamu buang dari perangkat lain, misalnya hasil"
+        " kompres WhatsApp. Tebakan ini bisa keliru: buka layar penuh (Spasi) untuk membandingkan"
+        f" dengan yang dulu dibuang. {_GRID_TAIL}"
     ),
     "duplikat-persis": f"Foto atau video yang isinya sama persis. {_GROUP_TAIL}",
     "duplikat-versi": f"Foto yang sama dalam versi berbeda, misalnya ukuran atau kompresi lain. {_GROUP_TAIL}",

@@ -180,7 +180,9 @@ export function createPhotoGrid({ category, scroller, emptyText, onOpen, onFocus
     }
   }
 
-  // Takes a fresh snapshot of the tab and draws its first page. `filters` = { kind, from, to, undated }.
+  let query = null; // URLSearchParams of the last reload
+
+  // Takes a fresh snapshot of the tab and draws its first page. `filters` = { kind, from, to, undated, device }.
   async function reload({ sort, view: v, ...filters }) {
     generation += 1;
     const gen = generation;
@@ -195,8 +197,10 @@ export function createPhotoGrid({ category, scroller, emptyText, onOpen, onFocus
     try {
       const q = new URLSearchParams({ sort, view: v });
       if (filters.kind && filters.kind !== "all") q.set("kind", filters.kind);
+      if (filters.device) q.set("device", filters.device);
       if (filters.undated) q.set("undated", "1");
       else { if (filters.from) q.set("from", filters.from); if (filters.to) q.set("to", filters.to); }
+      query = q;
       const snap = await api("GET", `/api/review/grid/${encodeURIComponent(category)}/order?${q}`);
       if (gen !== generation) return false;
       order = snap.unit_ids;
@@ -261,6 +265,12 @@ export function createPhotoGrid({ category, scroller, emptyText, onOpen, onFocus
     get items() { return items; },
     get focus() { return focus; },
     get total() { return order.length; },
+    // The current list as the server has it now, with another status filter.
+    async idsFor(v) {
+      const q = new URLSearchParams(query);
+      q.set("view", v);
+      return (await api("GET", `/api/review/grid/${encodeURIComponent(category)}/order?${q}`)).unit_ids;
+    },
     get done() { return next >= order.length; },
     focused: () => items[focus],
     byId: (id) => byId.get(id),

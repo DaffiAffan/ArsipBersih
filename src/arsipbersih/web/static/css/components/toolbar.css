@@ -18,6 +18,7 @@
 /* Filter review grid (grid-filters.js): Jenis dan Tanggal ikut mengalir di baris bilah alat. */
 .toolbar-filters { display: contents; }
 .toolbar-select.is-filtered { border-color: var(--color-accent); color: var(--color-accent); }
+.toolbar-device { max-width: 110px; text-overflow: ellipsis; }
 .grid-range { display: inline-flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); font-size: var(--text-sm); color: var(--color-text-muted); }
 .grid-range[hidden] { display: none; }
 .grid-range label { display: inline-flex; align-items: center; gap: var(--space-1); }
