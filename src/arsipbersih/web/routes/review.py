@@ -132,6 +132,7 @@ def grid_order(
     date_from: str | None = Query(None, alias="from"),
     date_to: str | None = Query(None, alias="to"),
     undated: bool = False,
+    device: str | None = None,
     conn: sqlite3.Connection = Depends(get_conn),
 ):
     _grid_category(category)
@@ -152,7 +153,8 @@ def grid_order(
         raise UserError("Awal rentang tanggal tidak boleh sesudah akhirnya", 400)
     if undated and (date_from or date_to):
         raise UserError("Tanpa tanggal tidak bisa digabung dengan rentang tanggal", 400)
-    ids = queries.grid_order(conn, category, sort, view, None, kind, date_from, date_to, undated)
+    ids = queries.grid_order(conn, category, sort, view, None, kind, date_from, date_to, undated,
+                             device or None)
     return {"unit_ids": ids, "total": len(ids)}
 
 
@@ -160,6 +162,12 @@ def grid_order(
 def grid_years(category: str, conn: sqlite3.Connection = Depends(get_conn)):
     _grid_category(category)
     return queries.grid_years(conn, category)
+
+
+@router.get("/grid/{category}/devices")
+def grid_devices(category: str, conn: sqlite3.Connection = Depends(get_conn)):
+    _grid_category(category)
+    return {"devices": queries.grid_devices(conn, category)}
 
 
 @router.post("/grid/{category}/items")

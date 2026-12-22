@@ -33,6 +33,7 @@ DETAIL_CACHE = 128  # decoded images kept at once (<= ~1 MB each)
 # visual._load_rgb() changes, or old distances would be reused silently.
 DETAIL_METHOD = f"zblock-v1-{DETAIL_PX}-{DETAIL_BLOCK}"
 DETAIL_FLUSH = 200  # new distances kept in memory before they are committed
+HIT_CANDIDATES = 8  # closest discards tried per photo: screenshots of one app have dozens
 PROGRESS_EVERY = 100  # pHash-close pairs between progress reports
 
 _PIXEL_BURST_ID = re.compile(r"_BURST(\d{8,})", re.IGNORECASE)
@@ -73,7 +74,10 @@ class GroupingResult:
     burst: int
 
 
-def load_unit_views(conn: sqlite3.Connection, unit_ids: list[str] | None = None) -> list[UnitView]:
+def load_unit_views(
+    conn: sqlite3.Connection, unit_ids: list[str] | None = None, *, trash: bool = False
+) -> list[UnitView]:
+    """Units with a present primary file outside the trash; with `trash`, those inside it."""
     base = (
         "select u.id as unit_id, u.location, u.taken_at, u.date_source, f.rel_path, f.orig_rel_path, "
         "f.source_label, f.size, f.kind, f.sha256, "
@@ -85,7 +89,7 @@ def load_unit_views(conn: sqlite3.Connection, unit_ids: list[str] | None = None)
         "  where missing = 0 and purged = 0"
         # Our date sidecars never make a unit look more complete (spec 11.6).
         "  and id not in (select file_id from xmp_writes) group by unit_id) c on c.unit_id = u.id "
-        "where u.location != 'trash' and f.missing = 0 and f.purged = 0"
+        f"where u.location {'=' if trash else '!='} 'trash' and f.missing = 0 and f.purged = 0"
     )
     if unit_ids is None:
         rows = conn.execute(base + " order by u.id").fetchall()
@@ -376,6 +380,20 @@ def _exact_groups(views: list[UnitView]) -> list[tuple[list[UnitView], str]]:
     return [(m, choose_keeper_exact(m)) for m in by_sha.values() if len(m) > 1]
 
 
+def _same_photo(a: UnitView, b: UnitView, detail: _DetailCheck | None) -> bool:
+    """Whether two pHash-close photos are versions of one photo (same bytes: not a version)."""
+    if abs(_aspect(a) - _aspect(b)) > ASPECT_TOLERANCE:
+        return False
+    if a.sha256 and a.sha256 == b.sha256:
+        return False
+    # Controller ruling: separate shots, same camera -> burst, not version.
+    if (a.source_label == b.source_label and (a.width, a.height) == (b.width, b.height)
+            and a.taken_at and b.taken_at and a.taken_at != b.taken_at):
+        return False
+    # Same layout, different content (e.g. two transfer receipts) fails the detail check.
+    return detail is None or detail.close(a, b)
+
+
 def _photo_version_groups(
     photos: list[UnitView], max_dist: int, detail: _DetailCheck | None = None, progress=None
 ) -> list[list[UnitView]]:
@@ -390,16 +408,8 @@ def _photo_version_groups(
         if progress is not None and (n % PROGRESS_EVERY == 0 or n == len(pairs)):
             progress(n, len(pairs))
         a, b = cand[i], cand[j]
-        if abs(_aspect(a) - _aspect(b)) > ASPECT_TOLERANCE:
+        if not _same_photo(a, b, detail):
             continue
-        if a.sha256 and a.sha256 == b.sha256:
-            continue
-        # Controller ruling: separate shots, same camera -> burst, not version.
-        if (a.source_label == b.source_label and (a.width, a.height) == (b.width, b.height)
-                and a.taken_at and b.taken_at and a.taken_at != b.taken_at):
-            continue
-        if detail is not None and not detail.close(a, b):
-            continue  # same layout, different content (e.g. two transfer receipts)
         edges[_edge(a.unit_id, b.unit_id)] = hamming(int(hashes[i]), int(hashes[j]))
     return _complete_linkage(cand, edges)
 
@@ -429,6 +439,78 @@ def _video_version_groups(
             short, long = (a, b) if a.duration_s <= b.duration_s else (b, a)
             clips.append((short.unit_id, long.unit_id, round(max(0.0, m.offset_s), 1)))
     return _complete_linkage([by_id[uid] for uid in frames], edges), clips
+
+
+def _hits(conn: sqlite3.Connection, settings: Settings, units: list[UnitView], others: list[UnitView],
+          detail: _DetailCheck, progress=None, *, other_device: bool = False) -> dict[str, str]:
+    """{unit id: closest of `others` that is another version of the same photo or video}, by the
+    rules of Duplikat beda versi. With `other_device`, only across different source labels."""
+
+    def allowed(a: UnitView, b: UnitView) -> bool:
+        return not other_device or a.source_label != b.source_label
+
+    out: dict[str, str] = {}
+    left = [u for u in units if u.kind == "photo" and u.phash and _aspect(u) is not None]
+    right = [u for u in others if u.kind == "photo" and u.phash and _aspect(u) is not None]
+    if left and right:
+        hashes = np.array([phash_int(u.phash) for u in right], dtype=np.uint64)
+        near: list[tuple[UnitView, list[UnitView]]] = []
+        for u in left:
+            dist = np.bitwise_count(hashes ^ np.uint64(phash_int(u.phash)))
+            close = np.nonzero(dist <= settings.phash_version_max)[0]
+            cand = [right[j] for j in close[np.argsort(dist[close], kind="stable")] if allowed(u, right[j])][:HIT_CANDIDATES]
+            if cand:
+                near.append((u, cand))
+        for n, (u, cand) in enumerate(near, 1):
+            if progress is not None and (n % PROGRESS_EVERY == 0 or n == len(near)):
+                progress(n, len(near))
+            best = next((o for o in cand if _same_photo(u, o, detail)), None)
+            if best is not None:
+                out[u.unit_id] = best.unit_id
+
+    vids = {u.unit_id: u for u in units if u.kind == "video" and u.duration_s}
+    refs = {u.unit_id: u for u in others if u.kind == "video" and u.duration_s}
+    if vids and refs:
+        primary = {r[0]: r[1] for r in conn.execute("select id, primary_file_id from units")}
+        loaded = load_video_frames(conn, [primary[uid] for uid in (*vids, *refs)])
+        frames = {uid: loaded[primary[uid]] for uid in (*vids, *refs) if primary[uid] in loaded}
+        for x, y in candidate_pairs(frames):
+            if (x in vids) == (y in vids):
+                continue
+            a, b = (x, y) if x in vids else (y, x)
+            u, o = vids[a], refs[b]
+            if a in out or not allowed(u, o) or (u.sha256 and u.sha256 == o.sha256):
+                continue
+            rel, _ = pair_relation(frames[a], frames[b], u.duration_s, o.duration_s,
+                                   settings.video_frame_phash_max)
+            if rel == "duplicate":
+                out[a] = b
+    return out
+
+
+def _similar_to_discarded(conn: sqlite3.Connection, settings: Settings, views: list[UnitView],
+                          detail: _DetailCheck, progress=None) -> dict[str, str]:
+    """{unit id: discarded unit} for undecided units that look like something discarded on ANOTHER
+    device (D-070). One that also looks like a photo in Arsip, or like one still being decided,
+    stays in Duplikat: there the owner picks the best version."""
+    from .twins import SIMILAR, eligible_units
+
+    gone = {r[0] for r in conn.execute(
+        "select unit_id from decisions where decision = 'discard' and applied = 1")}
+    trash = [u for u in load_unit_views(conn, trash=True) if u.unit_id in gone]
+    if not trash:
+        return {}
+    ok = eligible_units(conn, SIMILAR)
+    most = max(t.file_count for t in trash)  # never a unit with more files than what was discarded
+    cand = [u for u in views if u.unit_id in ok and u.file_count <= most]
+    hits = _hits(conn, settings, cand, trash, detail, progress, other_device=True)
+    files = {u.unit_id: u.file_count for u in (*trash, *cand)}
+    hits = {uid: t for uid, t in hits.items() if files[uid] <= files[t]}
+    if hits:
+        alive = [u for u in views if u.unit_id not in hits]
+        for uid in _hits(conn, settings, [u for u in cand if u.unit_id in hits], alive, detail):
+            del hits[uid]
+    return hits
 
 
 def _burst_id(filename: str) -> str | None:
@@ -496,11 +578,16 @@ def run_grouping(
     conn: sqlite3.Connection, settings: Settings, root: Path | None = None, progress=None
 ) -> GroupingResult:
     """Rebuild all groups. With `root`, pHash-close photos also pass a pixel-detail check.
-    Copies of discarded media (Pernah dibuang) join no group: they have their own category."""
+    Copies of discarded media and exact copies of Arsip join no group: they have their own
+    categories (Pernah dibuang, Mirip pernah dibuang, Sudah di Arsip)."""
     from .rediscard import rediscarded_units
+    from .twins import archived_copies
 
-    again = rediscarded_units(conn)
+    again = rediscarded_units(conn).keys() | archived_copies(conn).keys()
     views = [u for u in load_unit_views(conn) if u.unit_id not in again]
+    detail = _DetailCheck(root, settings.version_detail_max, conn) if root is not None else None
+    similar = _similar_to_discarded(conn, settings, views, detail, progress) if detail is not None else {}
+    views = [u for u in views if u.unit_id not in similar]
     planned: list[tuple[str, list[UnitView], str]] = []  # (kind, members, keeper id)
 
     exact = _exact_groups(views)
@@ -513,7 +600,6 @@ def run_grouping(
     photos = [u for u in pool if u.kind == "photo"]
     videos = [u for u in pool if u.kind == "video"]
 
-    detail = _DetailCheck(root, settings.version_detail_max, conn) if root is not None else None
     version = _photo_version_groups(photos, settings.phash_version_max, detail, progress)
     video_groups, clips = _video_version_groups(conn, videos, settings.video_frame_phash_max)
     version += video_groups
@@ -553,6 +639,10 @@ def run_grouping(
             )
         conn.execute("delete from video_clips")
         now = datetime.now(timezone.utc).isoformat()
+        conn.execute("delete from discard_matches")
+        conn.executemany(
+            "insert into discard_matches(unit_id, match_unit_id, created_at) values(?,?,?)",
+            [(uid, t, now) for uid, t in similar.items()])
         conn.executemany(
             "insert into video_clips(id, clip_unit_id, parent_unit_id, offset_s, created_at)"
             " values(?,?,?,?,?)",

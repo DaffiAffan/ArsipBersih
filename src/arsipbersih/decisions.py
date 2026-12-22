@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Literal
 
 from arsipbersih.classify import GRID_CATEGORIES, GROUP_CATEGORIES
+from arsipbersih.twins import ARCHIVED, without_twin
 from arsipbersih.dating.xmp import write_dates_after_move
 from arsipbersih.hashing import sha256_file
 from arsipbersih.db import new_id
@@ -283,6 +284,10 @@ def apply_category(
     if expected_fingerprint is not None and apply_fingerprint(keep, discard) != expected_fingerprint:
         raise ApplyContentChanged(category)
     skipped: list[tuple[str, str]] = []
+    if category == ARCHIVED:  # a copy only goes while its twin really is in Arsip
+        lost = without_twin(conn, root, discard)
+        skipped += [(uid, "kembarannya tidak ada lagi di Arsip, tidak dibuang") for uid in sorted(lost)]
+        discard = [uid for uid in discard if uid not in lost]
     moves = plan_apply(conn, root, keep, discard, skipped)
     result = execute(conn, root, moves, "apply", f"apply {category}")
     result.errors.extend(f"journal: {e}" for e in journal_errors)

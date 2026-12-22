@@ -14,6 +14,7 @@ from arsipbersih.config import load_settings
 from arsipbersih.decisions import preview_apply
 from arsipbersih.grouping import load_unit_views
 from arsipbersih.pathrules import is_chat, segments_of
+from arsipbersih.twins import SIMILAR
 from arsipbersih.web.labels import (
     CATEGORY_GROUPS,
     CATEGORY_HELP,
@@ -354,11 +355,12 @@ def grid_order(
     date_from: str | None = None,
     date_to: str | None = None,
     undated: bool = False,
+    device: str | None = None,
 ) -> list[str]:
     if category not in GRID_CATEGORIES:
         return []
     if sort == "ai_doubt":
-        ids = grid_order(conn, category, "score", view, None, kind, date_from, date_to, undated)
+        ids = grid_order(conn, category, "score", view, None, kind, date_from, date_to, undated, device)
         return _ai_doubt_order(conn, ids, head or load_settings(conn).ai_head)
     cond = ""
     args: list[str] = [category]
@@ -373,6 +375,9 @@ def grid_order(
         cond += " and pf.kind in ('photo','raw')"
     elif kind == "video":
         cond += " and pf.kind = 'video'"
+    if device:
+        cond += " and pf.source_label = ?"
+        args.append(device)
     if undated:
         cond += " and b.taken_at is null"
     else:
@@ -409,6 +414,33 @@ def grid_years(conn: sqlite3.Connection, category: str) -> dict:
         (category,),
     ).fetchone()[0]
     return {"years": years, "undated": undated}
+
+
+def grid_devices(conn: sqlite3.Connection, category: str) -> list[dict]:
+    """Units in review for ``category`` per source device, by name."""
+    if category not in GRID_CATEGORIES:
+        return []
+    return [{"device": r[0], "count": r[1]} for r in conn.execute(
+        "select f.source_label, count(*) from units u join files f on f.id = u.primary_file_id"
+        " where u.location='review' and u.primary_category=? and f.source_label is not null"
+        " group by 1 order by 1", (category,))]
+
+
+def _discard_match(conn: sqlite3.Connection, unit_id: str) -> dict | None:
+    """The discarded photo or video this unit looks like (Mirip pernah dibuang), for side by side."""
+    r = conn.execute(
+        "select u.id, f.id fid, f.kind, f.rel_path, f.source_label from discard_matches s"
+        " join units u on u.id = s.match_unit_id and u.location = 'trash'"
+        " join files f on f.id = u.primary_file_id and f.purged = 0 and f.missing = 0"
+        " where s.unit_id = ?", (unit_id,)).fetchone()
+    if r is None:
+        return None
+    video = r["kind"] == "video"
+    return {
+        "unit_id": r["id"], "name": r["rel_path"].rsplit("/", 1)[-1], "source_label": r["source_label"],
+        "media": {"thumb": _thumb(r["fid"]), "view": _view(r["fid"]),
+                  "video": _video(r["fid"]) if video else None, "kind": "video" if video else "photo"},
+    }
 
 
 def _grid_item(r: sqlite3.Row, badges: dict[str, list[str]]) -> dict:
@@ -634,6 +666,7 @@ def unit_detail(conn: sqlite3.Connection, unit_id: str, head: str | None = None)
         "media": media,
         "ai": ai,
         "clips": clip_relations(conn, unit_id),
+        "match": _discard_match(conn, unit_id) if u["primary_category"] == SIMILAR else None,
     }
 
 

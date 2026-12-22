@@ -128,6 +128,14 @@ export function openViewer({ mode = "single", items, index = 0, onDecide, onInde
       });
       return pane;
     });
+    // Mirip pernah dibuang (D-070): what the owner discarded earlier, left of the photo to decide.
+    const match = mode === "single" && items[i].match;
+    if (match) {
+      const old = mediaPane({ media: match.media, primary: { name: match.name } }, () => {});
+      old.append(el("span", { class: "vw-tag is-old" }, `Dulu dibuang · ${match.source_label || "asal tidak diketahui"}`));
+      panes[0].append(el("span", { class: "vw-tag" }, "Sekarang"));
+      panes.unshift(old);
+    }
     panes.forEach((p) => stage.append(p));
     const zoomable = panes.filter((p) => !p.isVideo);
     zoom = zoomable.length ? createZoom(zoomable) : null;
@@ -208,7 +216,8 @@ export function openViewer({ mode = "single", items, index = 0, onDecide, onInde
     Escape: () => close(),
     " ": (e) => {
       if (e && e.target && e.target.closest && e.target.closest("button")) return;
-      const v = stage.querySelector("video");
+      const all = stage.querySelectorAll("video");
+      const v = mode === "single" ? all[all.length - 1] : all[0]; // beside an old discard: the new one
       if (v) { if (v.paused) v.play(); else v.pause(); }
     },
   });

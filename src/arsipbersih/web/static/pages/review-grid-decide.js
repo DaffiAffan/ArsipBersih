@@ -162,8 +162,36 @@ export function createDecider({ category, grid, bar, toolbar, insp, viewer, scro
     } finally { busy = false; onChanged(); }
   }
 
+  // "Buang semua" (Sudah di Arsip, Pernah dibuang; D-070): the whole filtered list, one question.
+  // Photos marked Simpan stay; the server skips those and returns the ids it really stored.
+  async function bulkDiscardAll() {
+    if (viewer().isOpen || document.querySelector("dialog[open]") || blocked()) return;
+    const ids = grid.allIds.filter((id) => { const it = grid.byId(id); return !it || !it.decision; });
+    if (!ids.length) { toast("Tidak ada lagi yang belum diputuskan di daftar ini."); return; }
+    const ok = await confirmDialog({
+      title: `Buang semua ${fmtNum(ids.length)} foto dan video ini?`,
+      body: "Berlaku untuk seluruh daftar sesuai filter, juga yang belum terlihat di layar. Yang sudah disimpan tidak berubah. File baru pindah ke Sampah saat Terapkan.",
+      okLabel: "Buang semua",
+      danger: true,
+    });
+    if (!ok || blocked()) return;
+    busy = true;
+    const done = [];
+    try {
+      for (let at = 0; at < ids.length; at += BULK_MAX) {
+        const res = await api("POST", "/api/review/decisions", { unit_ids: ids.slice(at, at + BULK_MAX), decision: "discard" });
+        markAll(res.unit_ids, "discard");
+        done.push(...res.unit_ids);
+      }
+    } finally {
+      busy = false;
+      onChanged();
+      if (done.length) offerUndo(`${fmtNum(done.length)} foto dan video ditandai Buang`, done, UNDO);
+    }
+  }
+
   // Backspace must not reach decisions Terapkan has since applied (the server refuses those).
   function forgetLast() { last = null; }
 
-  return { decide, decideAndAdvance, undoLast, forgetLast, changeGroup, bulkDiscardOnScreen, blocked, get busy() { return busy || hopping; }, BUSY_APPLY };
+  return { decide, decideAndAdvance, undoLast, forgetLast, changeGroup, bulkDiscardOnScreen, bulkDiscardAll, blocked, get busy() { return busy || hopping; }, BUSY_APPLY };
 }

@@ -3,7 +3,7 @@
 // focus without a decision (D-033, D-061).
 import { api, el } from "/static/core/api.js";
 import { load, save } from "/static/core/storage.js";
-import { bindKeys } from "/static/core/keys.js";
+import { bindKeys, onClick } from "/static/core/keys.js";
 import { fmtNum } from "/static/core/format.js";
 import { reviewNav } from "/static/components/sidebar.js";
 import { registerHelp } from "/static/components/help.js";
@@ -36,6 +36,10 @@ const AI_SORT_CATEGORIES = new Set(["dokumen-identitas", "dokumen-keuangan", "do
 // Identity guesses are checked one by one: no bulk discard here (spec 7.7).
 const NO_BULK = category === "dokumen-identitas";
 const NO_BULK_TEXT = "Buang massal dimatikan di kategori Identitas. Cek tebakan satu per satu, lalu tekan D per foto.";
+
+// Copies the owner already decided about can go in one step (D-070). Not "Mirip pernah dibuang":
+// looking alike is a guess, so those are looked at.
+const DISCARD_ALL = category === "sudah-di-arsip" || category === "pernah-dibuang";
 
 // --- preferences (view only; per category): size, captions, inspector, status, order, filters --
 
@@ -106,6 +110,7 @@ const toolbar = mountToolbar(root, {
   active: view,
   onStatus: (v) => { view = v; prefs.view = v; savePrefs(); reload().catch(fail); },
   filters: [filters.el],
+  actions: DISCARD_ALL ? [el("button", { type: "button", class: "btn", onclick: onClick(() => { decider.bulkDiscardAll().catch(fail); }) }, "Buang semua")] : [],
   sort: { value: sort, options: sortChoices.map(([value, text]) => ({ value, label: text })) },
   onSort: (v) => { sort = v; prefs.sort = v; savePrefs(); reload().catch(fail); },
   size: { value: prefs.size, max: SIZES.length - 1 },
@@ -127,7 +132,7 @@ const bar = mountStatusBar(root, {
     toast("Tidak bisa mengirim daftar foto yang sudah dilihat. Coba lagi sebentar.", { kind: "error" });
     return false;
   },
-  onApplied: () => { decider.forgetLast(); loadYears().finally(() => reload().catch(fail)); },
+  onApplied: () => { decider.forgetLast(); Promise.all([loadYears(), loadDevices()]).finally(() => reload().catch(fail)); },
 });
 
 function applySize() {
@@ -150,11 +155,12 @@ function toggleInspector(open = !prefs.inspector) {
   if (open) showInspector();
 }
 
-// "1.344 foto · 41 diputuskan": the whole category, from the counts the sidebar also uses.
+// "1.344 foto": the whole category, from the counts the sidebar also uses (the status bar says how
+// many are decided; the toolbar has to stay one row, D-065).
 async function refreshCounts() {
   const cats = await reviewNav.refresh();
   const mine = cats && cats.find((c) => c.category === category);
-  if (mine) toolbar.setCount(`${fmtNum(mine.count)} foto · ${fmtNum(mine.done)} diputuskan`);
+  if (mine) toolbar.setCount(`${fmtNum(mine.count)} foto`);
 }
 
 function showInspector() {
@@ -178,6 +184,13 @@ async function loadYears() {
     if (filters.setYears(y)) { prefs.filter = filters.value; savePrefs(); return true; }
   } catch (_) { /* the dropdown keeps its previous options */ }
   return false;
+}
+
+async function loadDevices() {
+  try {
+    const { devices } = await api("GET", `/api/review/grid/${encodeURIComponent(category)}/devices`);
+    if (filters.setDevices(devices)) { prefs.filter = filters.value; savePrefs(); }
+  } catch (_) { /* the dropdown keeps its previous options */ }
 }
 
 // --- decisions (review-grid-decide.js) ------------------------------------------------------
@@ -255,4 +268,5 @@ toggleInspector(prefs.inspector);
 Promise.all([
   api("GET", "/api/settings").then((s) => { autoAdvance = s.review_auto_advance !== false; }).catch(() => {}),
   loadYears(),
+  loadDevices(),
 ]).finally(() => reload().catch(fail));

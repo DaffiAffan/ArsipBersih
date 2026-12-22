@@ -20,7 +20,7 @@ from .pathrules import (
 )
 
 CATEGORY_PRIORITY: tuple[str, ...] = (
-    "rusak", "pernah-dibuang", "duplikat-persis", "duplikat-versi", "mirip-beruntun",
+    "rusak", "pernah-dibuang", "sudah-di-arsip", "mirip-pernah-dibuang", "duplikat-persis", "duplikat-versi", "mirip-beruntun",
     "dokumen-identitas", "dokumen-keuangan", "dokumen-kertas", "screenshot",
     "download-meme", "kiriman-chat", "pendamping-gopro", "sampah-hp",
     "rekaman-tidak-sengaja", "video-pendek-gelap", "kepencet", "burem", "gelap-terang",
@@ -269,7 +269,11 @@ class _Facts:
         self.group_flags = _group_flags(conn, unit_ids)
         from .rediscard import rediscarded_units
 
+        from .twins import archived_copies, similar_discards
+
         self.rediscard = rediscarded_units(conn)
+        self.archived = archived_copies(conn)
+        self.similar = similar_discards(conn)
         ai = ai_flags_for(conn, settings.ai_head)
         if unit_ids is not None:
             wanted = set(unit_ids)
@@ -281,6 +285,11 @@ def _unit_flags(u: UnitView, facts: _Facts) -> list[Flag]:
     flags = list(facts.group_flags.get(u.unit_id, []))
     if u.location != "archive" and u.unit_id in facts.rediscard:
         flags.append(("pernah-dibuang", None, f"pernah dibuang · asal: {facts.rediscard[u.unit_id]}"))
+    if u.location != "archive" and u.unit_id in facts.archived:
+        flags.append(("sudah-di-arsip", None, f"sudah ada di {facts.archived[u.unit_id]}"))
+    if u.location != "archive" and u.unit_id in facts.similar:
+        flags.append(("mirip-pernah-dibuang", None,
+                      f"mirip yang pernah dibuang · asal: {facts.similar[u.unit_id][1]}"))
     if u.location != "archive":
         flags += _classify_unit(u, facts.extras[u.unit_id], facts.settings, facts.broken.get(u.unit_id))
     if u.location != "archive" and u.unit_id in facts.ai_flags:

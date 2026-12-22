@@ -8,7 +8,7 @@ from pathlib import Path
 
 from .layout import STATE_DIR, long_path
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 VIDEO_META_REFRESH_KEY = "video_meta_refresh"
 BACKFILL_KEY = "fase16_backfill_done"
 BUSY_TIMEOUT_MS = 30_000
@@ -262,6 +262,14 @@ create table if not exists detail_checks (
     distance real not null,
     primary key (sha_a, sha_b, method)
 ) without rowid;
+
+-- Rewritten by every grouping run: a unit that looks like one discarded on another device
+-- (Mirip pernah dibuang, D-070). Classification checks that the discarded side is still in trash.
+create table if not exists discard_matches (
+    unit_id text primary key references units(id),
+    match_unit_id text not null references units(id),
+    created_at text
+);
 
 -- Dropped and recreated on every schema run so the definition can change across versions.
 drop view if exists unit_dates;
