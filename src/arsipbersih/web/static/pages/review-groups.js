@@ -14,6 +14,7 @@ import { mountToolbar } from "/static/components/toolbar.js";
 import { mountStatusBar } from "/static/components/statusbar.js";
 import { mountGroupList } from "/static/components/group-list.js";
 import { renderCompare, locked } from "/static/components/compare.js";
+import { createGroupDiscard } from "/static/pages/review-groups-bulk.js";
 
 const main = document.getElementById("rv-main");
 const root = document.getElementById("group-root");
@@ -53,7 +54,7 @@ const list = mountGroupList(layout, { kind: category, onSelect: (id) => showGrou
 layout.append(cmpEl, inspEl);
 const bar = mountStatusBar(root, {
   category, mode: "group", label,
-  hints: [["↑↓", "grup"], ["A F", "foto"], ["S", "simpan"], ["D", "buang"], ["Enter", "ikuti saran"], ["?", "semua tombol"]],
+  hints: [["↑↓", "grup"], ["A F", "foto"], ["S", "simpan"], ["D", "buang"], ["Enter", "ikuti saran"], ["X", "buang semua"], ["?", "semua tombol"]],
   // The shown comparison is stale after Terapkan: re-read the list, then the active group.
   onApplied: () => { detailCache.clear(); list.refresh().then(() => { if (activeId) showGroup(activeId); }).catch(fail); },
 });
@@ -242,6 +243,12 @@ async function undoAccept(ids, want) {
   } finally { busy = false; changed(); }
 }
 
+const discardAll = createGroupDiscard({
+  readyGroup, blocked, record, fail, changed, repaint: repaintActive,
+  setBusy: (b) => { busy = b; }, busyText: () => (bar.applying ? BUSY_APPLY : busy ? BUSY_SAVE : null),
+  decisionOf: (gid, uid) => list.decisionOf(gid, uid), next: () => moveGroup(1, "Itu grup terakhir di kategori ini."),
+});
+
 // --- fullscreen compare ------------------------------------------------------------------
 
 function openFull() {
@@ -284,7 +291,7 @@ const keyMap = {
   ArrowLeft: () => setMember(mfocus - 1), ArrowRight: () => setMember(mfocus + 1),
   a: () => setMember(mfocus - 1), f: () => setMember(mfocus + 1),
   s: () => decide(mfocus, "keep"), r: () => decide(mfocus, null), d: (ev) => { if (!(ev && ev.shiftKey)) decide(mfocus, "discard"); },
-  Enter: () => acceptActive(), " ": () => openFull(), z: () => toggleZoom(), i: () => toggleInfo(),
+  Enter: () => acceptActive(), x: () => { discardAll().catch(fail); }, " ": () => openFull(), z: () => toggleZoom(), i: () => toggleInfo(),
 };
 let unbindKeys = bindKeys(keyMap);
 window.addEventListener("pagehide", () => { unbindKeys(); unbindKeys = () => {}; });
@@ -295,6 +302,7 @@ registerHelp([
     ["← → / A F", "Pindah foto di grup"], ["S", "Simpan foto terpilih"], ["D", "Buang foto terpilih"],
     ["R", "Kembalikan foto terpilih ke belum diputuskan"],
     ["Enter", "Ikuti saran untuk grup ini, lalu ke grup berikutnya"],
+    ["X", "Buang semua foto di grup ini (juga yang ditandai simpan), lalu ke grup berikutnya"],
     ["Spasi", "Layar penuh (banding dengan yang disarankan disimpan); setelah kontrol video diklik: putar/jeda"],
     ["Z", "Zoom bareng: semua foto di grup di-zoom dan digeser serentak"], ["I", "Buka/tutup panel info"], ["?", "Bantuan ini"]] },
   { title: "Penanda", keys: [["Saran: simpan", "Hanya saran. Foto tetap terang sampai kamu memutuskan."],
